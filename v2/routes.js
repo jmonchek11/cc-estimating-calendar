@@ -506,6 +506,43 @@ router.delete('/api/v2/contacts/:id',    requireAdmin, t(req => v2db.deleteConta
 
 router.get('/api/v2/vendors', async (req, res) => { try { res.json(await v2db.getVendors(req.query)); } catch (e) { res.status(500).json({ error: e.message }); } });
 
+// Reports → Excel. Same filters as the page; one sheet per table so it opens ready to pivot/chart.
+router.get('/api/v2/reports/export.xlsx', async (req, res) => {
+  try {
+    const XLSX = require('xlsx');
+    const [rep, bids] = await Promise.all([v2db.getReports(req.query), v2db.getReportsBidDrilldown(req.query)]);
+    const wb = XLSX.utils.book_new();
+    const add = (name, rows) => {
+      const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ '': 'No data' }]);
+      const cols = Object.keys(rows[0] || {});
+      cols.forEach((h, c) => {
+        const fmt = /\$|Amount|Value/.test(h) ? '$#,##0' : /Win Rate/.test(h) ? '0.0%' : null;
+        for (let r = 1; fmt && r <= rows.length; r++) { const cell = ws[XLSX.utils.encode_cell({ r, c })]; if (cell && typeof cell.v === 'number') cell.z = fmt; }
+      });
+      ws['!cols'] = cols.map(h => ({ wch: Math.min(40, Math.max(12, h.length + 4)) }));
+      XLSX.utils.book_append_sheet(wb, ws, name);
+    };
+    const s = rep.summary;
+    add('Summary', [
+      { Metric: 'Date range', Count: `${rep.from || 'start'} to ${rep.to || 'today'}`, Value: '' },
+      { Metric: 'Submitted', Count: s.submitted.count, Value: s.submitted.value },
+      { Metric: 'Awarded', Count: s.awarded.count, Value: s.awarded.value },
+      { Metric: 'Not Awarded', Count: s.notAwarded.count, Value: s.notAwarded.value },
+      { Metric: 'Pending', Count: s.pending.count, Value: s.pending.value },
+      { Metric: 'Closed', Count: s.closed.count, Value: s.closed.value },
+      { Metric: 'Win Rate (Awarded / Submitted)', Count: s.winRate == null ? '' : s.winRate / 100, Value: '' },
+    ]);
+    add('Win Rate by Estimator', (rep.byEstimator || []).map(e => ({ Estimator: e.name, Submitted: e.submittedCount, 'Submitted $': e.submittedValue, Awarded: e.awardedCount, 'Awarded $': e.awardedValue, 'Not Awarded': e.notAwardedCount, Pending: e.pendingCount, 'Win Rate': e.winRate == null ? '' : e.winRate / 100 })));
+    add('By Customer', (rep.byCustomer || []).map(c => ({ Customer: c.name, Submitted: c.submittedCount, 'Submitted $': c.submittedValue, Awarded: c.awardedCount, 'Awarded $': c.awardedValue, 'Not Awarded': c.notAwardedCount, Pending: c.pendingCount, 'Win Rate': c.winRate == null ? '' : c.winRate / 100 })));
+    add('Over Time', (rep.timeSeries || []).map(t => ({ Period: t.label, Submitted: t.submittedCount, 'Submitted $': t.submittedValue, Awarded: t.awardedCount, 'Awarded $': t.awardedValue, 'Not Awarded': t.notAwardedCount })));
+    const stageLabel = { awarded: 'Awarded', not_awarded: 'Not Awarded', submitted: 'Pending', closed: 'Closed' };
+    add('Submitted Bids', bids.map(b => ({ 'Bid #': b.bidNumber || '', Project: b.projectName, Customers: (b.companies || []).join(', '), Estimator: b.estimator || '', Outcome: stageLabel[b.stage] || b.stage, Amount: b.amount || 0, 'Date Submitted': b.dateSubmitted || '' })));
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="LIS-Reports-${new Date().toISOString().slice(0, 10)}.xlsx"`);
+    res.send(buf);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 router.get('/api/v2/reports', async (req, res) => { try { res.json(await v2db.getReports(req.query)); } catch (e) { res.status(500).json({ error: e.message }); } });
 // Drill-down: same filters as /api/v2/reports (plus bucketKey/outcome or
 // companyId) — the actual bids behind a chart bar or table row, so a click

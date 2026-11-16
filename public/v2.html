@@ -127,6 +127,15 @@
   .bc-dropdown a.bc-danger { color: #dc2626; }
 
 
+  @media print {
+    #sidebar, #mobile-topbar, #mobile-tabbar, #mobile-nav-backdrop, #mobile-fab, .v2-filterbar, .no-print, .v2-btn, .ai-primary, .ai-ghost, .ai-seg, button[onclick*="Fab"], .fab { display: none !important; }
+    html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+    #app, .app, body > div { display: block !important; height: auto !important; }
+    #main { overflow: visible !important; padding: 0 !important; width: 100% !important; height: auto !important; }
+    .card, .ai-group { box-shadow: none !important; break-inside: avoid; }
+    canvas { max-width: 100% !important; }
+    a { color: inherit !important; text-decoration: none !important; }
+  }
   /* Action Items */
   .ai-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 18px; }
   .ai-stat { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
@@ -2809,7 +2818,12 @@ function customerRowHtml(b, cust, dead) {
         </div>`;
       }
     }
-    if ((current.followups || []).length) followupsHtml = `<div style="margin-top:6px">${current.followups.map(fuRow).join('')}</div>`;
+    // A revised price replaces the live submission, but the follow-ups logged against the earlier
+    // price are still this customer's history — show them all, newest first, tagged with the price
+    // they were logged against.
+    const allFus = [...(current.followups || []), ...historical.flatMap(s => (s.followups || []).map(f => ({ ...f, _at: s.amount })))]
+      .sort((a, c) => (c.followup_date || '').localeCompare(a.followup_date || ''));
+    if (allFus.length) followupsHtml = `<div style="margin-top:6px">${allFus.map(f => fuRow(f) + (f._at != null && f._at !== current.amount ? `<div style="font-size:10.5px;color:#94a3b8;margin:-3px 0 5px 2px">↑ logged when the price was ${fmt$(f._at)}</div>` : '')).join('')}</div>`;
     if (current.notes) subMetaExtra += ` · ${esc(current.notes)}`;
     if (current.not_awarded_notes) subMetaExtra += ` · <span style="color:#991b1b">${esc(current.not_awarded_notes)}</span>`;
     if (current.outcome === 'not_awarded') {
@@ -5482,17 +5496,58 @@ async function actUndoHistory(id) {
 // Everything logged across every company, newest first — same timeline
 // component the company/contact profiles use, just global and labeled with
 // which company each row is about (see communicationRowHtml's showCompany).
+const COMMS = { all: [], q: '', method: '', who: '', company: '', from: '', to: '', sort: 'newest', shown: 100 };
 async function renderCommunications() {
   setActiveNav('communications');
   const main = document.getElementById('main');
   main.innerHTML = '<div style="padding:30px;color:var(--text-muted)">Loading…</div>';
-  let comms;
-  try { await ensureMeta(); comms = await api('GET', '/api/v2/communications?limit=300'); }
+  try { await ensureMeta(); COMMS.all = await api('GET', '/api/v2/communications?limit=5000'); }
   catch (e) { main.innerHTML = `<div class="err-card" style="margin:20px">${esc(e.message)}</div>`; return; }
-
-  main.innerHTML = `
-    <div class="page-header"><div><div class="page-title">${pageIcon('communications')} Communications</div><div class="page-subtitle">${comms.length} most recent — every follow-up and check-in, across all customers</div></div></div>
-    <div class="card" style="padding:6px 16px">${communicationsTimelineHtml(comms, { showCompany: true })}</div>`;
+  COMMS.shown = 100;
+  main.innerHTML = `<div class="page-header"><div><div class="page-title">${pageIcon('communications')} Communications</div><div class="page-subtitle" id="comms-sub"></div></div></div>
+    <div class="card" style="padding:12px 16px;margin-bottom:12px"><div class="v2-filterbar" style="flex-wrap:wrap;gap:8px">
+      <input id="cm-q" type="search" placeholder="Search notes, people, companies, bids…" value="${esc(COMMS.q)}" oninput="onCommsFilter()" style="flex:1;min-width:220px">
+      <select id="cm-method" onchange="onCommsFilter()"><option value="">All types</option>${['phone', 'email', 'in_person', 'other'].map(m => `<option value="${m}">${(COMM_METHOD_ICON[m] || '') + ' ' + ({ phone: 'Phone', email: 'Email', in_person: 'In person', other: 'Other' })[m]}</option>`).join('')}</select>
+      <select id="cm-who" onchange="onCommsFilter()"><option value="">Anyone logged</option>${[...new Map(COMMS.all.filter(c => c.contacted_by).map(c => [c.contacted_by.id, c.contacted_by.name])).entries()].sort((a, b) => a[1].localeCompare(b[1])).map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('')}</select>
+      <select id="cm-company" onchange="onCommsFilter()" style="max-width:220px"><option value="">All customers</option>${[...new Map(COMMS.all.filter(c => c.company).map(c => [c.company.id, c.company.name])).entries()].sort((a, b) => a[1].localeCompare(b[1])).map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('')}</select>
+      <input id="cm-from" type="date" title="From" onchange="onCommsFilter()"><input id="cm-to" type="date" title="To" onchange="onCommsFilter()">
+      <select id="cm-sort" onchange="onCommsFilter()"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="company">Customer A–Z</option><option value="project">Project / bid A–Z</option><option value="who">Logged by A–Z</option></select>
+    </div></div>
+    <div class="card" style="padding:6px 16px" id="comms-list"></div>`;
+  renderCommsList();
+}
+function onCommsFilter() {
+  const v = id => document.getElementById(id)?.value || '';
+  Object.assign(COMMS, { q: v('cm-q'), method: v('cm-method'), who: v('cm-who'), company: v('cm-company'), from: v('cm-from'), to: v('cm-to'), sort: v('cm-sort') || 'newest', shown: 100 });
+  renderCommsList();
+}
+function commsFiltered() {
+  const q = COMMS.q.trim().toLowerCase();
+  let rows = COMMS.all.filter(c => {
+    if (COMMS.method && c.method !== COMMS.method) return false;
+    if (COMMS.who && String(c.contacted_by?.id) !== COMMS.who) return false;
+    if (COMMS.company && String(c.company?.id) !== COMMS.company) return false;
+    if (COMMS.from && (c.date || '') < COMMS.from) return false;
+    if (COMMS.to && (c.date || '') > COMMS.to) return false;
+    if (q) {
+      const hay = [c.notes, c.contact_name, c.company?.name, c.contacted_by?.name, c.context?.label, c.context?.project_name].filter(Boolean).join(' ').toLowerCase();
+      if (!q.split(/\s+/).every(t => hay.includes(t))) return false;
+    }
+    return true;
+  });
+  const by = { company: c => c.company?.name || '', project: c => (c.context?.project_name || '') + ' ' + (c.context?.label || ''), who: c => c.contacted_by?.name || '' };
+  if (COMMS.sort === 'oldest') rows = rows.slice().sort((a, b) => (a.sort_key || '').localeCompare(b.sort_key || ''));
+  else if (by[COMMS.sort]) rows = rows.slice().sort((a, b) => by[COMMS.sort](a).localeCompare(by[COMMS.sort](b)) || (b.sort_key || '').localeCompare(a.sort_key || ''));
+  return rows;   // 'newest' keeps the server's order
+}
+function renderCommsList() {
+  const rows = commsFiltered(), shown = rows.slice(0, COMMS.shown);
+  const sub = document.getElementById('comms-sub');
+  if (sub) sub.textContent = rows.length === COMMS.all.length ? `${COMMS.all.length} logged — every follow-up and check-in, across all bids, change orders, and customers` : `${rows.length} of ${COMMS.all.length} match`;
+  const list = document.getElementById('comms-list');
+  if (!list) return;
+  list.innerHTML = communicationsTimelineHtml(shown, { showCompany: true })
+    + (rows.length > shown.length ? `<div style="text-align:center;padding:6px 0 14px"><button class="ai-ghost" onclick="COMMS.shown+=100;renderCommsList()">Show 100 more (${rows.length - shown.length} left)</button></div>` : '');
 }
 
 // ── Permits (2026-10) — Pat's permit log, in the app, laid out as a board of
@@ -5604,7 +5659,7 @@ function aiRowHtml(i, opts = {}) {
     </div>
   </div>`;
 }
-const ACTION_STATE = { data: null, mine: true, showDone: false };
+const ACTION_STATE = { data: null, mine: true, showDone: false, f: { q: '', due: 'all', est: '', sort: 'due' } };
 async function renderActionItems() {
   setActiveNav('action-items');
   const main = document.getElementById('main');
@@ -5617,14 +5672,28 @@ function renderActionItemsBody() {
   const main = document.getElementById('main'); const S = ACTION_STATE;
   const me = CURRENT_USER?.id;
   const all = S.data.items;
-  const scoped = S.mine ? all.filter(i => i.assignee?.id === me) : all;
+  const F = S.f, q = F.q.trim().toLowerCase(), wk = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+  const passes = i => {
+    if (F.est === 'general' ? !i.general : (F.est && String(i.estimator?.id) !== F.est)) return false;
+    if (F.due === 'overdue' && !(i.status === 'open' && i.due_date && i.due_date < today)) return false;
+    if (F.due === 'today' && i.due_date !== today) return false;
+    if (F.due === 'week' && !(i.due_date && i.due_date >= today && i.due_date <= wk)) return false;
+    if (F.due === 'none' && i.due_date) return false;
+    if (q && !q.split(/\s+/).every(t => [i.title, i.bid_number, i.project, i.assignee?.name, i.estimator?.name].filter(Boolean).join(' ').toLowerCase().includes(t))) return false;
+    return true;
+  };
+  const scoped = (S.mine ? all.filter(i => i.assignee?.id === me) : all).filter(passes);
   const open = scoped.filter(i => i.status === 'open'), done = scoped.filter(i => i.status === 'done');
   const overdue = open.filter(i => i.due_date && i.due_date < today).length;
   const dueToday = open.filter(i => i.due_date === today).length;
   const byBid = {};
   (S.showDone ? scoped : open).forEach(i => (byBid[i.bid_id || 'general'] = byBid[i.bid_id || 'general'] || []).push(i));
   // General items (not tied to a bid) first, then bids by number.
-  const groups = Object.values(byBid).sort((a, b) => (b[0].general ? 1 : 0) - (a[0].general ? 1 : 0) || (a[0].bid_number || 'zzz').localeCompare(b[0].bid_number || 'zzz') || a[0].project.localeCompare(b[0].project));
+  const minDue = g => g.reduce((m, i) => (i.due_date && i.due_date < m ? i.due_date : m), '9999');
+  const keyFor = { due: g => minDue(g), bid: g => g[0].bid_number || 'zzz', est: g => g[0].estimator?.name || 'zzz' }[F.sort] || (g => minDue(g));
+  const groups = Object.values(byBid).sort((a, b) => (b[0].general ? 1 : 0) - (a[0].general ? 1 : 0) || keyFor(a).localeCompare(keyFor(b)) || (a[0].bid_number || 'zzz').localeCompare(b[0].bid_number || 'zzz'));
+  const ests = [...new Map(all.filter(i => i.estimator).map(i => [i.estimator.id, i.estimator.name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const sel = (v, cur) => v === cur ? 'selected' : '';
   const canDel = i => CURRENT_USER?.is_admin || i.created_by?.id === me;
   main.innerHTML = `
     <div class="page-header">
@@ -5637,6 +5706,15 @@ function renderActionItemsBody() {
         </div>
         <button class="ai-primary" onclick="actNewActionItem()">${AI_ICON.plus} Create Action Item</button>
       </div>
+    </div>
+    <div class="ai-filters" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+      <input type="search" placeholder="Search items, bids, people…" value="${esc(F.q)}" oninput="setActionFilter('q', this.value, true)" style="flex:1;min-width:200px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;font:inherit;font-size:13px">
+      <select onchange="setActionFilter('due', this.value)" style="padding:7px 10px;border:1px solid var(--border);border-radius:8px;font:inherit;font-size:13px;background:#fff">
+        <option value="all" ${sel('all', F.due)}>Any due date</option><option value="overdue" ${sel('overdue', F.due)}>Overdue</option><option value="today" ${sel('today', F.due)}>Due today</option><option value="week" ${sel('week', F.due)}>Next 7 days</option><option value="none" ${sel('none', F.due)}>No due date</option></select>
+      <select onchange="setActionFilter('est', this.value)" style="padding:7px 10px;border:1px solid var(--border);border-radius:8px;font:inherit;font-size:13px;background:#fff">
+        <option value="">All estimators</option>${ests.map(([id, n]) => `<option value="${id}" ${sel(String(id), F.est)}>${esc(n)}</option>`).join('')}<option value="general" ${sel('general', F.est)}>General (no bid)</option></select>
+      <select onchange="setActionFilter('sort', this.value)" style="padding:7px 10px;border:1px solid var(--border);border-radius:8px;font:inherit;font-size:13px;background:#fff">
+        <option value="due" ${sel('due', F.sort)}>Sort: Due date</option><option value="bid" ${sel('bid', F.sort)}>Sort: Bid number</option><option value="est" ${sel('est', F.sort)}>Sort: Estimator</option></select>
     </div>
     <div class="ai-summary">
       <div class="ai-stat"><b>${open.length}</b><span>Open</span></div>
@@ -5661,6 +5739,10 @@ function renderActionItemsBody() {
     ${done.length ? `<div style="text-align:center;margin:10px 0 4px"><button class="ai-ghost" onclick="ACTION_STATE.showDone=!ACTION_STATE.showDone;renderActionItemsBody()">${S.showDone ? 'Hide' : 'Show'} completed (${done.length})</button></div>` : ''}`;
 }
 function setActionScope(mine) { ACTION_STATE.mine = mine; renderActionItemsBody(); }
+function setActionFilter(k, v, keepFocus) {
+  ACTION_STATE.f[k] = v; renderActionItemsBody();
+  if (keepFocus) { const el = document.querySelector('.ai-filters input'); if (el) { el.focus(); el.setSelectionRange(v.length, v.length); } }
+}
 async function actToggleActionItem(id, done) {
   try { await api('POST', `/api/v2/action-items/${id}/done`, { done }); await renderActionItems(); }
   catch (e) { alert('Failed: ' + e.message); await renderActionItems(); }
@@ -6808,6 +6890,10 @@ async function renderReports() {
   main.innerHTML = `
     <div class="page-header">
       <div><div class="page-title">${pageIcon('reports')} Reports</div><div class="page-subtitle">What's been submitted, what won, and who we should be bidding to</div></div>
+      <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="ai-ghost" onclick="exportReportsExcel()">⬇ Export to Excel</button>
+        <button class="ai-ghost" onclick="exportReportsPdf()">🖨 Save as PDF</button>
+      </div>
     </div>
     <div class="card" style="padding:12px 16px;margin-bottom:16px">
       <div class="v2-filterbar" style="flex-wrap:wrap">
@@ -6882,6 +6968,13 @@ function clearReportsFilters() {
 // Shared by loadReportsData and both drill-down calls — every request reads
 // the exact same filter state, so a modal's contents can never quietly
 // drift from what's currently on screen.
+// Excel comes from the server (same filters as the page). PDF uses the browser's print dialog —
+// choose "Save as PDF" there; the print layout drops the menu and buttons.
+function exportReportsExcel() { window.location.href = `/api/v2/reports/export.xlsx?${reportsFilterParams().toString()}`; }
+function exportReportsPdf() {
+  const prev = document.title; document.title = 'LIS Reports ' + today;
+  window.print(); setTimeout(() => { document.title = prev; }, 500);
+}
 function reportsFilterParams() {
   const range = REPORTS_STATE.preset === 'custom' ? { from: REPORTS_STATE.from, to: REPORTS_STATE.to } : reportsRangeForPreset(REPORTS_STATE.preset);
   const params = new URLSearchParams();

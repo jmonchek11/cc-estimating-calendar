@@ -2399,7 +2399,7 @@ async function getAllCommunications({ limit } = {}) {
       return { ...shapeCommunication(f, ctx), company: cid ? { id: cid, name: companyById[cid]?.name || '?' } : null };
     })
     .sort((a, b) => b.sort_key.localeCompare(a.sort_key))
-    .slice(0, Math.min(Number(limit) || 200, 500));
+    .slice(0, Math.min(Number(limit) || 200, 5000));   // no deletion anywhere — this is only how many rows one request returns
 }
 
 // ── Reminders (polymorphic — bid or change_order) ─────────────────────────────
