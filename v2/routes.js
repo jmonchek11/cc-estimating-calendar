@@ -685,6 +685,24 @@ router.post('/api/v2/jobs/:id/change-orders', t(req => v2db.createChangeOrder(re
   async (req, r) => ({ action: 'co.create', summary: `Created CO ${await v2db.coLabel(r.co_id)} on job #${req.params.id}`, entity_type: 'change_order', entity_id: r.co_id })));
 
 // ── CO request pipeline (mirrors Bid opportunity → queue → start) ─────────────
+// PM's RFC PDF → suggested request fields (nothing is saved until the form is submitted).
+router.post('/api/v2/co-requests/pdf-preview', async (req, res) => {
+  try {
+    if (!req.body.file_base64) return res.status(400).json({ error: 'No file provided' });
+    const buffer = Buffer.from(req.body.file_base64, 'base64');
+    if (buffer.length > 10 * 1024 * 1024) return res.status(400).json({ error: 'The PDF is over 10 MB' });
+    res.json(await v2db.previewRfcPdf(buffer));
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+router.get('/api/v2/attachments/:id', async (req, res) => {
+  try {
+    const a = await v2db.getAttachment(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Not found' });
+    res.setHeader('Content-Type', a.content_type || 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${String(a.filename).replace(/[^\w.\- ]/g, '_')}"`);
+    res.send(a.data);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 router.post('/api/v2/co-requests', t(req => v2db.createCoRequest({ ...req.body, created_by: req.session.userId }, req.session.userId),
   async (req, r) => ({ action: 'co.create_request', summary: `Requested CO ${await v2db.coLabel(r.co_id)}`, entity_type: 'change_order', entity_id: r.co_id })));
 router.post('/api/v2/change-orders/:id/approve-request', t(async req => {

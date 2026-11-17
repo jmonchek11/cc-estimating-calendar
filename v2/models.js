@@ -255,8 +255,20 @@ const JobSchema = new mongoose.Schema({
 // Start fills in the rest and promotes it to 'active_co'.
 const CO_STAGES = ['co_request', 'active_co', 'submitted_co', 'approved', 'not_approved', 'voided'];
 
+// Uploaded files (currently: the PM's RFC PDF attached to a change order request).
+const AttachmentSchema = new mongoose.Schema({
+  _id:          Number,
+  filename:     { type: String, required: true },
+  content_type: { type: String, default: 'application/pdf' },
+  size:         { type: Number, default: 0 },
+  data:         { type: Buffer, required: true },
+  created_by:   { type: Number, default: null },
+  created_at:   { type: String, default: ts },
+}, opts);
+
 const ChangeOrderSchema = new mongoose.Schema({
   _id:            Number,
+  source_pdf_id:  { type: Number, default: null },               // FK → Attachment — the PM's RFC PDF this request was created from
   job_id:         { type: Number, required: true },              // FK → Job — a CO cannot exist without a Job
   co_number:      { type: String, required: true },              // RFC-001 / COR-12 / CO-7
   name:           { type: String, required: true },              // description of the work
@@ -748,6 +760,7 @@ function getModels() {
     OutOfOffice: c.model('OutOfOffice', OutOfOfficeSchema, 'out_of_office'),
     Permit:      c.model('Permit', PermitSchema, 'permits'),
     ActionItem:  c.model('ActionItem', ActionItemSchema, 'action_items'),
+    Attachment:  c.model('Attachment', AttachmentSchema, 'attachments'),
     TeamMember:  V1TeamMember,
     Idea:        V1Idea,
     ReleaseNote: c.model('ReleaseNote', ReleaseNoteSchema, 'release_notes'),

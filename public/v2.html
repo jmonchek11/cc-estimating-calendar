@@ -1915,6 +1915,7 @@ async function renderBidList(stage) {
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="v2-btn blue" style="padding:8px 14px;font-size:12px" onclick="actNewOpportunity()">+ New Opportunity</button>
         <button class="v2-btn outline" style="padding:8px 14px;font-size:12px" onclick="actNewCoRequest()">🔧 New Change Order</button>
+        <button class="v2-btn outline" style="padding:8px 14px;font-size:12px" onclick="actNewCoFromPdf()">📄 New Change Order from PDF</button>
       </div>` : stage === 'lead' ? `
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="v2-btn blue" style="padding:8px 14px;font-size:12px" onclick="actNewLead()">+ New Lead</button>
@@ -1971,7 +1972,7 @@ function renderBidListBody(stage) {
         ${b.close_reason ? `<div style="font-size:11px;color:var(--text-muted);max-width:220px">${esc(b.close_reason)}</div>` : ''}`;
     }
     if (stage === 'opportunity' && b.type === 'co') {
-      return `${b.due_date ? `<div style="font-size:12px;font-weight:700;color:${b.due_date < today ? '#dc2626' : 'var(--text-muted)'};margin-bottom:6px">Due ${fmtD(b.due_date)}</div>` : ''}
+      return `${coPdfLinkHtml(b)}${b.due_date ? `<div style="font-size:12px;font-weight:700;color:${b.due_date < today ? '#dc2626' : 'var(--text-muted)'};margin-bottom:6px">Due ${fmtD(b.due_date)}</div>` : ''}
         <div style="display:flex;gap:6px;justify-content:flex-end" onclick="event.stopPropagation()">
           <button class="v2-btn green" style="padding:4px 10px;font-size:11px" onclick="actApproveCoRequest(${b.id})">✓ Approve</button>
           <button class="v2-btn gray" style="padding:4px 10px;font-size:11px" onclick="actCancelCoRequest(${b.id})">✗ Cancel</button>
@@ -1993,7 +1994,7 @@ function renderBidListBody(stage) {
         </div>`;
     }
     if (stage === 'queue' && b.type === 'co') {
-      return `${b.approved_to_co_at ? `<div style="font-size:11px;color:var(--text-muted);margin-bottom:6px">Approved ${fmtD(b.approved_to_co_at)}</div>` : ''}
+      return `${coPdfLinkHtml(b)}${b.approved_to_co_at ? `<div style="font-size:11px;color:var(--text-muted);margin-bottom:6px">Approved ${fmtD(b.approved_to_co_at)}</div>` : ''}
         <div style="display:flex;gap:6px;justify-content:flex-end" onclick="event.stopPropagation()">
           <button class="v2-btn blue" style="padding:4px 10px;font-size:11px" onclick="actStartCoRequest(${b.id})">→ Start CO</button>
           <button class="v2-btn outline" style="padding:4px 10px;font-size:11px" onclick="actUnapproveCoRequest(${b.id})">↩ Back to Requests</button>
@@ -3502,7 +3503,8 @@ function coActions(co) {
   const canEditCO = CURRENT_USER?.is_admin || CURRENT_USER?.id === co.estimator?.id;
   const adminBtn = (canEditCO && CO_EDITABLE_STAGES.includes(co.stage) && !co.superseded)
     ? `<button class="v2-btn outline" onclick="actEditCO(${co.id})">✏️ Edit</button>` : '';
-  const all = [workflow, adminBtn].filter(Boolean).join('');
+  const pdfLink = co.source_pdf ? `<a href="/api/v2/attachments/${co.source_pdf.id}" target="_blank" rel="noopener" class="ai-chip">📎 PM's PDF</a>` : '';
+  const all = [workflow, adminBtn, pdfLink].filter(Boolean).join('');
   return all ? `<div class="v2-actions">${all}</div>` : '';
 }
 
@@ -5315,6 +5317,67 @@ async function actNewChangeOrder() {
   input.addEventListener('focus', renderMenu);
   input.addEventListener('blur', () => setTimeout(() => { menu.style.display = 'none'; }, 150));
   setTimeout(() => input.focus(), 30);
+}
+// The PM's PDF link on a Change Order Request row in Bid Opportunities / Queue.
+function coPdfLinkHtml(b) {
+  return b.source_pdf ? `<div style="margin-bottom:6px;text-align:right" onclick="event.stopPropagation()"><a href="/api/v2/attachments/${b.source_pdf.id}" target="_blank" rel="noopener" class="ai-chip">📎 PM's PDF</a></div>` : '';
+}
+
+// "New Change Order from PDF": pick the PM's filled-out RFC PDF → the app reads it and pre-fills the
+// same request form as "New Change Order" → review/correct → it lands in Bid Opportunities for the
+// lead estimator to approve into the Queue. The original PDF is kept and linked on the request.
+let RFC_PDF = null;   // { filename, base64 }
+function actNewCoFromPdf() {
+  document.getElementById('v2-form-overlay')?.remove();
+  const ov = document.createElement('div');
+  ov.className = 'v2-overlay'; ov.id = 'v2-form-overlay';
+  ov.innerHTML = `<div class="v2-modal" style="max-width:460px">
+    <div class="v2-modal-hd">📄 New Change Order from PDF<button class="v2-btn outline" onclick="document.getElementById('v2-form-overlay').remove()">✕</button></div>
+    <div class="v2-modal-bd">
+      <p style="font-size:13px;color:var(--text-muted);line-height:1.5;margin:0">Choose the RFC PDF the PM filled out. The app reads it and fills in the request for you to check — nothing is created until you confirm.</p>
+      <label class="ai-primary" style="justify-content:center;cursor:pointer;padding:14px">Choose PDF…<input id="rfc-pdf-file" type="file" accept="application/pdf,.pdf" style="display:none" onchange="onRfcPdfChosen(this.files[0])"></label>
+      <div id="rfc-pdf-status" style="font-size:12.5px;color:var(--text-muted);text-align:center"></div>
+    </div></div>`;
+  document.body.appendChild(ov);
+}
+async function onRfcPdfChosen(file) {
+  const status = document.getElementById('rfc-pdf-status');
+  if (!file) return;
+  if (file.size > 10 * 1024 * 1024) { status.textContent = 'That PDF is over 10 MB.'; return; }
+  status.textContent = 'Reading ' + file.name + '…';
+  let base64;
+  try {
+    base64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(new Error('Could not open the file')); r.readAsDataURL(file); });
+  } catch (e) { status.textContent = e.message; return; }
+  let pv, jobs = [];
+  try { [pv, jobs] = await Promise.all([api('POST', '/api/v2/co-requests/pdf-preview', { file_base64: base64 }), api('GET', '/api/v2/jobs-picker')]); }
+  catch (e) { status.textContent = 'Could not read that PDF: ' + e.message; return; }
+  RFC_PDF = { filename: file.name, base64 };
+  const s = pv.suggested || {};
+  const gotSome = Object.values(s).some(Boolean);
+  const readNote = !pv.has_text ? 'This PDF has no readable text (it may be a scan). Fill in the request below by hand — the PDF will still be attached.'
+    : gotSome ? 'Read from the PDF — please check each field before creating.' : 'Could not find the usual fields in this PDF. Fill in the request below — the PDF will still be attached.';
+  document.getElementById('v2-form-overlay')?.remove();
+  showForm('📄 Change Order Request from PDF', [
+    { id: 'pdf_info', type: 'custom' },
+    { id: 'job_pick', type: 'custom' },
+    { id: 'co_number', label: 'RFC / COR / CO #', type: 'text', required: true, value: s.co_number, placeholder: 'RFC-01' },
+    { id: 'name', label: 'Description of Work', type: 'text', required: true, value: s.name, maxLength: 200 },
+    { id: 'due_date', label: 'Due Date', type: 'date', required: true, value: s.due_date },
+    { id: 'notes', label: 'Notes', type: 'textarea', value: s.notes, placeholder: 'Any context the PM setting this up should know…' },
+  ], async data => {
+    if (!PERMIT_JOB_PICK) throw new Error('Pick the job this change order is for');
+    await api('POST', '/api/v2/co-requests', { ...data, job_id: PERMIT_JOB_PICK, pdf_base64: RFC_PDF.base64, pdf_filename: RFC_PDF.filename });
+    RFC_PDF = null;
+  }, 'Create Request', 'blue');
+  const info = document.getElementById('custom-pdf_info');
+  if (info) info.innerHTML = `<div style="font-size:12.5px;line-height:1.5;padding:10px 12px;border-radius:8px;background:${gotSome && pv.has_text ? '#f0fdf4;border:1px solid #bbf7d0' : '#fffbeb;border:1px solid #fde68a'}">
+    <div><strong>📎 ${esc(file.name)}</strong> — ${esc(readNote)}</div>
+    ${pv.found_fields?.length ? `<div style="color:var(--text-muted);margin-top:2px">Found: ${esc(pv.found_fields.join(', ').replace(/_/g, ' '))}</div>` : ''}
+    ${pv.job_match ? `<div style="color:var(--text-muted);margin-top:2px">Job matched by ${esc(pv.job_match)}.</div>` : (s.job_number || s.project_name) ? `<div style="color:#92400e;margin-top:2px">Couldn't match the job automatically (${esc(s.job_number ? 'Job # ' + s.job_number : s.project_name)}) — pick it below.</div>` : ''}
+    ${pv.text_preview ? `<details style="margin-top:6px"><summary style="cursor:pointer;color:var(--text-muted)">What the app read from the PDF</summary><div style="margin-top:4px;max-height:140px;overflow:auto;white-space:pre-wrap;font-size:11.5px;color:var(--text-muted)">${esc(pv.text_preview)}</div></details>` : ''}
+  </div>`;
+  mountPermitJobPicker(jobs, pv.job_id);
 }
 function ncoPickJob(jobId) {
   document.getElementById('v2-form-overlay')?.remove();

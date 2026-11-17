@@ -419,8 +419,10 @@ async function getProjectDetail(projectId) {
     notes_log: notesFor('bid', b._id),
   });
 
+  const srcPdf = await sourcePdfMap(cos);
   const fmtCo = (co) => ({
     id: co._id,
+    source_pdf: co.source_pdf_id ? (srcPdf[co.source_pdf_id] || null) : null,
     co_number: co.co_number,
     name: co.name,
     stage: co.stage,
@@ -3405,14 +3407,57 @@ async function _coEventContext(M, co) {
 // "Start" collects the rest (estimator, start date) and promotes it to a
 // real 'active_co', identical in every way to one created directly via
 // createChangeOrder.
+// ── RFC PDF import ───────────────────────────────────────────────────────────
+// Read a PM's filled-out RFC PDF and suggest the request's fields + which job it is for.
+// Writes nothing — the user reviews/corrects in the form, which then calls createCoRequest.
+async function previewRfcPdf(buffer) {
+  const M = getModels();
+  const r = await require('./rfc-pdf').readRfcPdf(buffer);
+  const s = r.suggested;
+  let job = null, how = null;
+  if (s.job_number) {
+    job = await M.Job.findOne({ job_number: permitJobNumber(s.job_number) }).lean();
+    if (!job) job = await M.Job.findOne({ job_number: s.job_number }).lean();
+    if (job) how = 'job number';
+  }
+  if (!job && s.project_name) {
+    const esc = s.project_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const projects = await M.Project.find({ name: new RegExp('^' + esc + '$', 'i') }).lean();
+    const jobs = projects.length ? await M.Job.find({ project_id: { $in: projects.map(p => p._id) } }).lean() : [];
+    if (jobs.length === 1) { job = jobs[0]; how = 'project name'; }
+  }
+  return { ...r, job_id: job ? job._id : null, job_match: how };
+}
+async function savePdfAttachment(filename, base64, actorId) {
+  const M = getModels();
+  const buf = Buffer.from(String(base64 || ''), 'base64');
+  if (buf.slice(0, 4).toString() !== '%PDF') throw new Error('The attached file is not a PDF');
+  if (buf.length > 10 * 1024 * 1024) throw new Error('The PDF is over 10 MB');
+  const id = await nextId('attachments');
+  await M.Attachment.create({ _id: id, filename: String(filename || 'rfc.pdf').slice(0, 150), content_type: 'application/pdf', size: buf.length, data: buf, created_by: actorId || null });
+  return id;
+}
+async function getAttachment(id) {
+  return getModels().Attachment.findById(Number(id)).lean();
+}
+// { co id -> {id, filename} } for the CO rows that came from a PDF
+async function sourcePdfMap(cos) {
+  const ids = [...new Set(cos.map(c => c.source_pdf_id).filter(Boolean))];
+  if (!ids.length) return {};
+  const rows = await getModels().Attachment.find({ _id: { $in: ids } }).select('_id filename').lean();
+  const by = {}; rows.forEach(a => by[a._id] = { id: a._id, filename: a.filename });
+  return by;
+}
+
 async function createCoRequest(data, actorId) {
   const M = getModels();
   const job = await M.Job.findById(Number(data.job_id)).lean();
   if (!job) throw new Error('A change order cannot exist without a Job');
   require_(data, ['co_number', 'name', 'due_date']);
+  const pdfId = data.pdf_base64 ? await savePdfAttachment(data.pdf_filename, data.pdf_base64, actorId) : null;
   const coId = await nextId('change_orders');
   await M.ChangeOrder.create({
-    _id: coId, job_id: job._id, stage: 'co_request',
+    _id: coId, job_id: job._id, stage: 'co_request', source_pdf_id: pdfId,
     co_number: data.co_number, name: data.name, due_date: data.due_date,
     notes: data.notes || null,
   });
@@ -3830,6 +3875,7 @@ async function getBidList(stage) {
     if (coRequests.length) {
       const jobs2 = await M.Job.find({ _id: { $in: [...new Set(coRequests.map(c => c.job_id))] } }).lean();
       const jobById2 = {}; jobs2.forEach(j => jobById2[j._id] = j);
+      const srcPdfList = await sourcePdfMap(coRequests);
       coRequests.forEach(c => {
         const job = jobById2[c.job_id];
         rows.push({
@@ -3838,6 +3884,7 @@ async function getBidList(stage) {
           project_on_hold: job ? !!pOnHold[job.project_id] : false,
           size_bucket: null, type_of_work: null, drawing_stage: null,
           co_number: c.co_number, name: c.name, stage: c.stage, notes: c.notes,
+          source_pdf: c.source_pdf_id ? (srcPdfList[c.source_pdf_id] || null) : null,
           job_number: job?.job_number || null,
           estimator: tm[c.estimator_id] || null, salesperson: null, apm: null, pm: job?.pm_id ? (tm[job.pm_id] || null) : null,
           customers: [], sub_estimators: [], walkthroughs: [],
@@ -5555,7 +5602,7 @@ module.exports = {
   getCompanyCommunications, getContactCommunications, getAllCommunications,
   addBidCustomerContact, removeBidCustomerContact, setBidCustomerPortalUrl,
   awardSubmission, notAwardSubmission, revertAward, revertNotAwarded, closeBid, approveToBid, unapproveToBid, logFollowupV2, updateFollowup,
-  createLegacyJob, updateJob, updateJobPermits, setJobTurnover, getTurnovers, getActionItems, createActionItem, updateActionItem, setActionItemDone, deleteActionItem, fmtActionItems, getPermitsOverview, createPermit, updatePermit, addPermitUpdate, loadJob, permitAction, getStalePermits, markPermitsNudged, deletePermit, permitJobNumber,
+  createLegacyJob, updateJob, updateJobPermits, setJobTurnover, previewRfcPdf, getAttachment, getTurnovers, getActionItems, createActionItem, updateActionItem, setActionItemDone, deleteActionItem, fmtActionItems, getPermitsOverview, createPermit, updatePermit, addPermitUpdate, loadJob, permitAction, getStalePermits, markPermitsNudged, deletePermit, permitJobNumber,
   createChangeOrder, submitCO, approveCO, notApproveCO, voidCO, reopenCO, reviseCO,
   createCoRequest, approveCoRequest, unapproveCoRequest, startCoRequest,
   _norm, resolveCompanyByName, ensureBidCustomer, teamMap,
