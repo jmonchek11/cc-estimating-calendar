@@ -365,6 +365,36 @@ async function notifyActionItemDone(itemId, actorId) {
     await mailer.sendMail({ to: recipient.email, subject, html });
   } catch (e) { console.error('[v2 notify] action-item done email failed:', e.message); }
 }
+// Potter quote: the quoter is told when one is requested (like a sub-estimator being added)…
+async function notifyFaQuoteRequested(quoteId, actorId) {
+  try {
+    const M = getModels();
+    const q = await M.FaQuote.findById(Number(quoteId)).lean(); if (!q) return;
+    const recipient = await emailForV2Member(q.assigned_to);
+    if (!recipient?.email || !mailer.wantsNotification(recipient, 'assigned')) return;
+    const shape = await bidEmailShape(q.bid_id); if (!shape) return;
+    const actor = actorId ? await maindb.getMember(actorId) : null;
+    const { subject, html } = mailer.emailFaQuote(shape, q, recipient.name, actor?.name || 'A team member', 'requested');
+    await mailer.sendMail({ to: recipient.email, subject, html });
+  } catch (e) { console.error('[v2 notify] fa-quote requested email failed:', e.message); }
+}
+// …and the requester (and the bid's estimator) hear when the quote has been entered.
+async function notifyFaQuoteEntered(quoteId, actorId) {
+  try {
+    const M = getModels();
+    const q = await M.FaQuote.findById(Number(quoteId)).lean(); if (!q) return;
+    const bid = await M.Bid.findById(q.bid_id).lean();
+    const shape = await bidEmailShape(q.bid_id); if (!shape) return;
+    const actor = actorId ? await maindb.getMember(actorId) : null;
+    const ids = [...new Set([q.requested_by, bid?.estimator_id].filter(Boolean))].filter(id => id !== Number(actorId));
+    for (const id of ids) {
+      const r = await emailForV2Member(id);
+      if (!r?.email || !mailer.wantsNotification(r, 'assigned')) continue;
+      const { subject, html } = mailer.emailFaQuote(shape, q, r.name, actor?.name || 'The quote provider', 'quoted');
+      await mailer.sendMail({ to: r.email, subject, html });
+    }
+  } catch (e) { console.error('[v2 notify] fa-quote entered email failed:', e.message); }
+}
 async function notifyApprovedToBid(bidId, actorName) {
   try {
     const M = getModels();
@@ -517,4 +547,4 @@ async function notifyDueDateChanged(kind, id, oldDate, newDate, actorId) {
   } catch (e) { console.error('[v2 notify] due-date-changed email failed:', e.message); }
 }
 
-module.exports = { bidEmailShape, coEmailShape, emailShapeForReminder, notifyBidSubmitted, notifyPermitUpdate, notifyPermitRequired, notifyStalePermits, notifyAwarded, notifyRoleAward, notifyApprovedToBid, notifyOwnerToForwardInvite, notifyAssigned, notifyWalkthroughSet, notifyWalkthroughAssignees, notifyFollowup, notifyDueDateChanged, notifyOpportunityClosed, notifyNewOpportunity, notifyCoQueued, notifyActionItemAssigned, notifyActionItemDone, bidRecipients, walkthroughContactInfo, emailForV2Member };
+module.exports = { bidEmailShape, coEmailShape, emailShapeForReminder, notifyBidSubmitted, notifyPermitUpdate, notifyPermitRequired, notifyStalePermits, notifyAwarded, notifyRoleAward, notifyApprovedToBid, notifyOwnerToForwardInvite, notifyAssigned, notifyWalkthroughSet, notifyWalkthroughAssignees, notifyFollowup, notifyDueDateChanged, notifyOpportunityClosed, notifyNewOpportunity, notifyCoQueued, notifyFaQuoteRequested, notifyFaQuoteEntered, notifyActionItemAssigned, notifyActionItemDone, bidRecipients, walkthroughContactInfo, emailForV2Member };

@@ -136,6 +136,9 @@
     canvas { max-width: 100% !important; }
     a { color: inherit !important; text-decoration: none !important; }
   }
+  .fa-logo { border: 0; background: none; padding: 0; cursor: pointer; line-height: 0; border-radius: 50%; transition: transform .15s; }
+  .fa-logo:hover { transform: scale(1.12); }
+  .fa-logo:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
   /* Action Items */
   .ai-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 18px; }
   .ai-stat { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
@@ -1160,6 +1163,7 @@ async function renderSettings() {
           ${m.is_admin ? '<span class="badge" style="background:#ede9fe;color:#5b21b6">ADMIN</span>' : ''}
           ${m.is_apm ? '<span class="badge" style="background:#dbeafe;color:#1e40af">APM</span>' : ''}
           ${m.permit_manager ? '<span class="badge" style="background:#ccfbf1;color:#115e59">PERMITS</span>' : ''}
+          ${m.fa_quoter ? '<span class="badge" style="background:#fee2e2;color:#b91c1c">POTTER QUOTES</span>' : ''}
           ${!m.active ? '<span class="badge" style="background:#e2e8f0;color:#64748b">INACTIVE</span>' : ''}
           ${m.has_password === false ? '<span class="badge" style="background:#fef3c7;color:#b45309">NO PASSWORD SET</span>' : ''}</div>
         <div class="proj-meta">${roleLabel[m.role] || esc(m.role)}${m.email ? ` · ${esc(m.email)}` : ''}</div>
@@ -1269,7 +1273,9 @@ function actEditTeamMember(id) {
       options: [{ value: '1', label: 'Yes — assignable as APM on bids/jobs (in addition to their role above)' }, { value: '0', label: 'No' }] },
     { id: 'permit_manager', label: 'Permit manager', type: 'select', required: true, value: m?.permit_manager ? '1' : '0',
       options: [{ value: '1', label: 'Yes — can mark permits filed/picked up and edit them (Pat)' }, { value: '0', label: 'No — view only (admins can always edit)' }] },
-  ], data => api('PATCH', `/api/v2/team/${id}`, { ...data, active: Number(data.active), is_admin: Number(data.is_admin), is_apm: Number(data.is_apm), permit_manager: Number(data.permit_manager) }), 'Save');
+    { id: 'fa_quoter', label: 'Potter quote provider', type: 'select', required: true, value: m?.fa_quoter ? '1' : '0',
+      options: [{ value: '1', label: 'Yes — estimators can request Potter fire alarm quotes from this person' }, { value: '0', label: 'No' }] },
+  ], data => api('PATCH', `/api/v2/team/${id}`, { ...data, active: Number(data.active), is_admin: Number(data.is_admin), is_apm: Number(data.is_apm), permit_manager: Number(data.permit_manager), fa_quoter: Number(data.fa_quoter) }), 'Save');
 }
 function actResetTeamPassword(id, name) {
   showForm(`🔑 Set Password — ${esc(name)}`, [
@@ -2338,6 +2344,99 @@ document.addEventListener('click', (e) => {
 document.head.appendChild(Object.assign(document.createElement('style'), { textContent: 'thead th:not([onclick]){cursor:pointer;user-select:none}thead th:not([onclick]):hover{color:var(--text)}' }));
 
 let AWARDED_EXPANDED = false;
+// ── Potter fire alarm quotes ──────────────────────────────────────────────────
+// The Potter "P" mark: dotted outline while a quote is requested, solid once the costs are entered.
+function potterLogo(state, size) {
+  const s = size || 24, red = '#e31937';
+  const P = 'M142 100H265A81 81 0 0 1 265 262H196V358H142ZM196 150V222H262A36 36 0 0 0 262 150Z';
+  const body = state === 'filled'
+    ? `<circle cx="225.5" cy="225.5" r="198" fill="none" stroke="${red}" stroke-width="44"/><path d="${P}" fill="${red}" fill-rule="evenodd"/>`
+    : `<g fill="none" stroke="${red}" stroke-width="15" stroke-dasharray="26 22" stroke-linecap="round" stroke-linejoin="round"><circle cx="225.5" cy="225.5" r="218"/><circle cx="225.5" cy="225.5" r="178"/><path d="${P}" fill-rule="evenodd"/></g>`;
+  return `<svg width="${s}" height="${s}" viewBox="0 0 451 451" role="img" aria-label="Potter" xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
+}
+function faLogoBtn(b) {
+  const q = b.fa_quote; if (!q) return '';
+  const quoted = q.status === 'quoted';
+  const tip = quoted ? `Potter FA quote entered — ${fmt$(q.total)}. Click for details.` : `Potter FA quote requested from ${q.assignee?.name || 'the quote provider'}${q.due_date ? ' · needed by ' + fmtD(q.due_date) : ''}. Click for details.`;
+  return `<button type="button" class="fa-logo" title="${esc(tip)}" onclick="actOpenFaQuote(${q.id})" aria-label="${esc(tip)}">${potterLogo(quoted ? 'filled' : 'dashed', 26)}</button>`;
+}
+function actRequestFaQuote(bidId) {
+  const name = faQuoterName();
+  if (!name) { alert('No one is set up to provide Potter quotes yet. An admin can tick "Potter quote provider" on a profile in Settings → Team.'); return; }
+  const b = DETAIL_CACHE[OPEN_PROJECT]?.bids.find(x => x.id === bidId) || {};
+  showForm('Request Potter Fire Alarm Quote', [
+    { id: 'info', type: 'custom' },
+    { id: 'due_date', label: 'Needed by', type: 'date', value: b.due_date ? addWorkingDaysClient(b.due_date, -1) : today, hint: 'Defaults to one working day before the bid is due.' },
+    { id: 'notes', label: 'Notes for ' + name.split(' ')[0] + ' (optional)', type: 'textarea', placeholder: 'Plans location, scope notes, system preferences…' },
+  ], async data => { await api('POST', `/api/v2/bids/${bidId}/fa-quote-request`, data); }, 'Request Quote', 'red');
+  const info = document.getElementById('custom-info');
+  if (info) info.innerHTML = `<div style="display:flex;gap:12px;align-items:center;padding:10px 12px;border:1px solid #fecaca;background:#fef2f2;border-radius:8px;font-size:13px">${potterLogo('dashed', 34)}<div><strong>${esc(name)}</strong> will be notified and the request shows on this bid and on their dashboard. They enter the costs here when the quote is ready.</div></div>`;
+}
+// working-day math for the default due date (weekends only; the server uses the holiday-aware version)
+function addWorkingDaysClient(dateStr, n) {
+  const d = new Date(dateStr + 'T12:00:00'); let left = Math.abs(n); const step = n < 0 ? -1 : 1;
+  while (left > 0) { d.setDate(d.getDate() + step); if (d.getDay() !== 0 && d.getDay() !== 6) left--; }
+  return d.toISOString().slice(0, 10);
+}
+async function actOpenFaQuote(id, enterNow) {
+  let q;
+  try { q = await api('GET', `/api/v2/fa-quotes/${id}`); } catch (e) { alert('Could not open the quote: ' + e.message); return; }
+  if (enterNow && q.can_quote && q.status !== 'cancelled') { actEnterFaQuote(q); return; }
+  const money = n => n == null ? '—' : fmt$(n);
+  const quoted = q.status === 'quoted';
+  document.getElementById('v2-form-overlay')?.remove();
+  const ov = document.createElement('div');
+  ov.className = 'v2-overlay'; ov.id = 'v2-form-overlay';
+  const row = (l, v, bold) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #f1f5f9;${bold ? 'font-weight:800;font-size:15px;border-bottom:0' : ''}"><span style="color:var(--text-muted)">${l}</span><span style="font-variant-numeric:tabular-nums">${v}</span></div>`;
+  ov.innerHTML = `<div class="v2-modal" style="max-width:460px"><div class="v2-modal-hd"><span style="display:flex;align-items:center;gap:10px">${potterLogo(quoted ? 'filled' : 'dashed', 30)} Potter Fire Alarm Quote</span><button class="v2-btn outline" onclick="document.getElementById('v2-form-overlay').remove()">✕</button></div>
+    <div class="v2-modal-bd">
+      <div><div style="font-weight:700;font-size:14px">${esc(q.bid_number ? q.bid_number + ' — ' : '')}${esc(q.project)}</div>
+        <div style="font-size:12.5px;color:var(--text-muted);margin-top:2px">${q.status === 'cancelled' ? 'Cancelled' : quoted ? 'Quote entered' : 'Requested'} · from ${esc(q.requested_by?.name || '—')} ${fmtD((q.requested_at || '').slice(0, 10))} · to ${esc(q.assignee?.name || '—')}${q.due_date ? ' · needed by ' + fmtD(q.due_date) : ''}</div>
+        ${q.request_notes ? `<div style="margin-top:8px;padding:8px 10px;background:#f8fafc;border-radius:6px;font-size:13px">${esc(q.request_notes)}</div>` : ''}</div>
+      ${quoted ? `<div>${row('Equipment', money(q.equipment_cost))}${row('Engineering', money(q.engineering_cost))}${row('Tech time' + (q.tech_hours ? ' (' + q.tech_hours + ' hr)' : ''), money(q.tech_cost))}${row('Total', money(q.total), true)}</div>
+        <div style="font-size:12px;color:var(--text-muted)">${q.quote_number ? 'Quote # ' + esc(q.quote_number) + ' · ' : ''}${q.valid_until ? 'valid until ' + fmtD(q.valid_until) + ' · ' : ''}entered ${fmtD((q.quoted_at || '').slice(0, 10))} by ${esc(q.quoted_by?.name || '—')}</div>
+        ${q.notes ? `<div style="padding:8px 10px;background:#f8fafc;border-radius:6px;font-size:13px">${esc(q.notes)}</div>` : ''}
+        ${(q.history || []).length ? `<details style="font-size:12.5px"><summary style="cursor:pointer;color:var(--text-muted)">Earlier versions (${q.history.length})</summary>${q.history.map(x => `<div style="padding:4px 0;color:var(--text-muted)">${fmtD((x.quoted_at || '').slice(0, 10))} · ${money(x.total)}${x.quote_number ? ' · #' + esc(x.quote_number) : ''}</div>`).join('')}</details>` : ''}` : (q.status === 'cancelled' ? '' : `<div style="padding:12px;border:1px dashed #cbd5e1;border-radius:8px;font-size:13px;color:var(--text-muted)">Waiting on ${esc(q.assignee?.name || 'the quote provider')} to enter the costs.</div>`)}
+    </div>
+    <div class="v2-modal-ft">
+      ${q.can_cancel && q.status !== 'cancelled' ? `<button class="v2-btn outline" onclick="actCancelFaQuote(${q.id})">Cancel request</button>` : ''}
+      <button class="v2-btn outline" onclick="document.getElementById('v2-form-overlay').remove();openBidFlyout(${q.project_id},${q.bid_id})">Open bid</button>
+      ${q.can_quote && q.status !== 'cancelled' ? `<button class="v2-btn blue" id="fa-enter-btn">${quoted ? 'Revise quote' : 'Enter quote'}</button>` : ''}
+    </div></div>`;
+  document.body.appendChild(ov);
+  const eb = document.getElementById('fa-enter-btn'); if (eb) eb.onclick = () => actEnterFaQuote(q);
+}
+async function actCancelFaQuote(id) {
+  if (!confirm('Cancel this Potter quote request?')) return;
+  try { await api('POST', `/api/v2/fa-quotes/${id}/cancel`); document.getElementById('v2-form-overlay')?.remove(); await refresh(); }
+  catch (e) { alert('Failed: ' + e.message); }
+}
+// The quoter enters the costs — this is what completes the request and is kept as proof the quote was provided.
+function actEnterFaQuote(q) {
+  showForm(q.status === 'quoted' ? 'Revise Potter Quote' : 'Enter Potter Quote', [
+    { id: 'ctx', type: 'custom' },
+    { id: 'equipment_cost', label: 'Equipment cost', type: 'currency', value: q.equipment_cost },
+    { id: 'engineering_cost', label: 'Engineering cost', type: 'currency', value: q.engineering_cost },
+    { id: 'tech_hours', label: 'Tech time — hours', type: 'number', value: q.tech_hours },
+    { id: 'tech_cost', label: 'Tech time — cost', type: 'currency', value: q.tech_cost },
+    { id: 'total_view', type: 'custom' },
+    { id: 'quote_number', label: 'Potter quote # (optional)', type: 'text', value: q.quote_number },
+    { id: 'valid_until', label: 'Valid until (optional)', type: 'date', value: q.valid_until },
+    { id: 'notes', label: 'Notes / exclusions', type: 'textarea', value: q.notes, placeholder: 'What is and is not included…' },
+  ], async data => {
+    await api('POST', `/api/v2/fa-quotes/${q.id}/quote`, data);
+  }, q.status === 'quoted' ? 'Save Revised Quote' : 'Submit Quote', 'green');
+  const ctx = document.getElementById('custom-ctx');
+  if (ctx) ctx.innerHTML = `<div style="display:flex;gap:10px;align-items:center;font-size:13px">${potterLogo('dashed', 30)}<div><strong>${esc(q.bid_number ? q.bid_number + ' — ' : '')}${esc(q.project)}</strong><div style="color:var(--text-muted);font-size:12px">Requested by ${esc(q.requested_by?.name || '—')}${q.due_date ? ' · needed by ' + fmtD(q.due_date) : ''}</div></div></div>`;
+  const tv = document.getElementById('custom-total_view');
+  const recalc = () => {
+    const n = id => Number((document.getElementById('vf-' + id)?.value || '').replace(/[$,]/g, '')) || 0;
+    if (tv) tv.innerHTML = `<div style="display:flex;justify-content:space-between;padding:10px 12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;font-weight:800"><span>Total</span><span>${fmt$(n('equipment_cost') + n('engineering_cost') + n('tech_cost'))}</span></div>`;
+  };
+  ['equipment_cost', 'engineering_cost', 'tech_cost'].forEach(id => document.getElementById('vf-' + id)?.addEventListener('input', recalc));
+  recalc();
+}
+
 // "My Action Items" on the Dashboard: what's on my list, due soonest first, checkable in place.
 function dashActionItemsCardHtml(d) {
   const items = d.myActionItems || [];
@@ -3060,6 +3159,7 @@ function bidNode(b, proj) {
       <div class="bc-hd">
         <div class="bc-hd-left">
           <span class="bc-bidnum">${b.bid_number ? esc(b.bid_number) : 'No bid #'}</span>
+          ${faLogoBtn(b)}
           ${isAwarded ? '<span class="awarded-pill">AWARDED</span>' : stageBadge(b.stage)}
           ${b.superseded ? '<span class="badge" style="background:#e2e8f0;color:#64748b">SUPERSEDED</span>' : ''}
           ${b.is_budget ? '<span class="badge" style="background:#fef9c3;color:#854d0e" title="Budget pricing, not a hard bid">BUDGET</span>' : ''}
@@ -3283,6 +3383,7 @@ function bidActions(b) {
     // Project" — per Keegan/Connor, so the old one stops cluttering Bids
     // to Follow Up On without deleting its real history.
     if (['opportunity', 'active_bid', 'submitted'].includes(b.stage)) menu.push({ label: '☑ Add action item', fn: `actNewActionItem(${b.id})` });
+    if (['opportunity', 'active_bid', 'submitted'].includes(b.stage) && !b.fa_quote) menu.push({ label: 'Request Potter FA quote', fn: `actRequestFaQuote(${b.id})` });
     if (canEditBid && BID_EDITABLE_STAGES.includes(b.stage)) menu.push({ label: '⊘ Mark Superseded', fn: `actMarkSuperseded(${b.id},'${escJs(b.bid_number || 'this bid')}')`, danger: true });
   }
   // A superseded bid used to show no actions at all, so a bid superseded by mistake (or by a
@@ -5712,9 +5813,11 @@ function aiRowHtml(i, opts = {}) {
   const ctx = opts.context ? `<span>${i.general ? 'General' : esc((i.bid_number ? i.bid_number + ' · ' : '') + i.project)}</span>` : '';
   const rep = i.recur ? `<span class="ai-repeat" title="${esc(recurSummary(i.recur))}">${AI_ICON.repeat}${esc(recurSummary(i.recur))}</span>` : '';
   const meta = opts.compact ? [ctx, rep].filter(Boolean).join('') : [who, ctx, from, doneBy, rep].filter(Boolean).join('');
+  const faBtn = i.fa_quote_id && !isDone ? `<button class="ai-primary" style="padding:6px 10px;font-size:12px;flex-shrink:0" onclick="actOpenFaQuote(${i.fa_quote_id}, true)">Enter quote</button>` : '';
+  const faMark = i.fa_quote_id ? `<span style="display:inline-flex;vertical-align:-3px;margin-right:6px">${potterLogo(isDone ? 'filled' : 'dashed', 17)}</span>` : '';
   return `<div class="ai-row ${isDone ? 'ai-done' : ''}">
-    <input type="checkbox" class="ai-check" ${isDone ? 'checked' : ''} onchange="${opts.inPlace ? 'actToggleActionItemInPlace' : 'actToggleActionItem'}(${i.id}, this.checked)" title="${isDone ? 'Mark open again' : 'Mark complete'}" aria-label="${isDone ? 'Mark open again' : 'Mark complete'}: ${esc(i.title)}">
-    <div class="ai-body"><div class="ai-title">${esc(i.title)}</div>${meta ? `<div class="ai-meta">${meta}</div>` : ''}</div>
+    ${faBtn || `<input type="checkbox" class="ai-check" ${isDone ? 'checked' : ''} onchange="${opts.inPlace ? 'actToggleActionItemInPlace' : 'actToggleActionItem'}(${i.id}, this.checked)" title="${isDone ? 'Mark open again' : 'Mark complete'}" aria-label="${isDone ? 'Mark open again' : 'Mark complete'}: ${esc(i.title)}">`}
+    <div class="ai-body"><div class="ai-title">${faMark}${esc(i.title)}</div>${meta ? `<div class="ai-meta">${meta}</div>` : ''}</div>
     ${aiDueHtml(i)}
     <div class="ai-actions">
       <button class="ai-icon-btn" onclick="actEditActionItem(${i.id})" title="Edit" aria-label="Edit">${AI_ICON.edit}</button>
@@ -6771,6 +6874,7 @@ function openRfqModal() {
           <div id="rfq-bid-menu" style="position:absolute;left:0;right:0;z-index:20;background:var(--card-bg,#fff);border:1px solid var(--border);border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.1);display:none;max-height:220px;overflow-y:auto"></div>
           <div id="rfq-bid-chip" style="margin-top:6px"></div>
         </div>
+        <div id="rfq-fa"></div>
         <div class="v2-field"><label>Subject</label><input id="rfq-subject" type="text" value="${esc(rfqDefaultSubject(null))}"></div>
         <div class="v2-field"><label>Body</label><textarea id="rfq-body" rows="8">${esc(rfqDefaultBody(null))}</textarea></div>
         <div style="font-size:11px;color:var(--text-muted)">Opens your default mail app with these vendors BCC'd — attach plans/specs and make any final edits before sending. mailto links can't carry attachments.</div>
@@ -6800,9 +6904,31 @@ function onRfqBidSearch() {
     menu.style.display = 'block';
   }, 200);
 }
+// Optional: send the same request to the in-house Potter quote provider through the app, so it is
+// tracked on the bid and they are notified (the vendors still get the email as before).
+function faQuoterName() { return (META?.team || []).find(t => t.fa_quoter)?.name || null; }
+function renderRfqFaOption() {
+  const box = document.getElementById('rfq-fa'); if (!box) return;
+  const name = faQuoterName();
+  if (!RFQ_STATE.bid?.id || !name) { box.innerHTML = ''; return; }
+  box.innerHTML = `<label class="v2-check" style="display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border:1px solid #fecaca;background:#fef2f2;border-radius:8px;font-size:13px;margin:0">
+    <input type="checkbox" id="rfq-fa-check" style="margin-top:3px"><span><span style="display:inline-flex;vertical-align:-4px;margin-right:6px">${potterLogo('dashed', 20)}</span><strong>Also request a Potter fire alarm quote from ${esc(name)}</strong><br><span style="color:var(--text-muted);font-size:12px">Tracked on the bid and ${esc(name.split(' ')[0])} is notified — separate from the vendor email below.</span></span></label>
+    <div id="rfq-fa-msg" style="font-size:12px;color:#166534;margin-top:4px"></div>`;
+}
+// Returns false if the request failed (so the email isn't opened with the quote silently missing).
+async function rfqMaybeRequestFa() {
+  if (!document.getElementById('rfq-fa-check')?.checked || !RFQ_STATE.bid?.id) return true;
+  try {
+    const r = await api('POST', `/api/v2/bids/${RFQ_STATE.bid.id}/fa-quote-request`, { due_date: RFQ_STATE.bid.vendor_due_date || null });
+    const msg = document.getElementById('rfq-fa-msg'); if (msg) msg.textContent = r.existing ? '✓ A Potter quote was already requested on this bid.' : `✓ Potter quote requested from ${faQuoterName()}.`;
+    document.getElementById('rfq-fa-check').checked = false;
+    return true;
+  } catch (e) { alert('Could not request the Potter quote: ' + e.message); return false; }
+}
 function selectRfqBid(i) {
   const bid = RFQ_BID_RESULTS[i];
   RFQ_STATE.bid = bid;
+  renderRfqFaOption();
   document.getElementById('rfq-bid-menu').style.display = 'none';
   document.getElementById('rfq-bid-search').value = '';
   document.getElementById('rfq-bid-chip').innerHTML = `<span class="badge" style="background:#e0e7ff;color:#3730a3;font-size:11px;padding:3px 8px">${esc(bid.bid_number || '(no #)')} — ${esc(bid.project)} <a href="#" onclick="event.preventDefault();clearRfqBid()" style="margin-left:6px;color:#3730a3;text-decoration:none">✕</a></span>`;
@@ -6811,17 +6937,20 @@ function selectRfqBid(i) {
 }
 function clearRfqBid() {
   RFQ_STATE.bid = null;
+  renderRfqFaOption();
   document.getElementById('rfq-bid-chip').innerHTML = '';
   document.getElementById('rfq-subject').value = rfqDefaultSubject(null);
   document.getElementById('rfq-body').value = rfqDefaultBody(null);
 }
-function copyRfqBcc() {
+async function copyRfqBcc() {
+  if (!(await rfqMaybeRequestFa())) return;
   const emails = RFQ_STATE.vendors.map(v => v.email).join('; ');
   navigator.clipboard.writeText(emails)
     .then(() => alert('BCC list copied — paste into the BCC field in Outlook.'))
     .catch(() => alert('Could not copy automatically — select and copy manually:\n\n' + emails));
 }
-function openRfqMailto() {
+async function openRfqMailto() {
+  if (!(await rfqMaybeRequestFa())) return;
   const subject = document.getElementById('rfq-subject')?.value || '';
   const body = document.getElementById('rfq-body')?.value || '';
   const bcc = RFQ_STATE.vendors.map(v => v.email).join(',');

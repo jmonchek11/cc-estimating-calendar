@@ -527,6 +527,7 @@ const ActionItemSchema = new mongoose.Schema({
   bid_id:       { type: Number, default: null },                // FK → Bid; null = a General item (not tied to a bid)
   auto_key:     { type: String, default: null },                // set on items created automatically (e.g. 'sub:<estimator>:<scope>')
   title:        { type: String, required: true },
+  fa_quote_id:  { type: Number, default: null },                // set when this to-do is a Potter quote request — completed by entering the quote
   assigned_to:  { type: Number, default: null },                // FK → TeamMember
   created_by:   { type: Number, default: null },
   due_date:     { type: String, default: null },
@@ -543,6 +544,33 @@ const ActionItemSchema = new mongoose.Schema({
   next_id:      { type: Number, default: null },   // the occurrence spawned when this one was completed
   created_at:   { type: String, default: ts },
   updated_at:   { type: String, default: ts },
+}, opts);
+
+// Potter fire alarm quote — an estimator asks the in-house FA quoter (a TeamMember flagged
+// fa_quoter) for a parts & smarts quote on a bid. Kept separate from sub-estimators on purpose.
+// The entered costs are the record that the quote was actually provided.
+const FaQuoteSchema = new mongoose.Schema({
+  _id:             Number,
+  bid_id:          { type: Number, required: true },
+  requested_by:    { type: Number, default: null },
+  requested_at:    { type: String, default: ts },
+  assigned_to:     { type: Number, default: null },              // the quoter
+  due_date:        { type: String, default: null },
+  request_notes:   { type: String, default: null },
+  status:          { type: String, enum: ['requested', 'quoted', 'cancelled'], default: 'requested' },
+  quoted_at:       { type: String, default: null },
+  quoted_by:       { type: Number, default: null },
+  tech_hours:      { type: Number, default: null },
+  tech_cost:       { type: Number, default: null },
+  engineering_cost:{ type: Number, default: null },
+  equipment_cost:  { type: Number, default: null },
+  total:           { type: Number, default: null },
+  quote_number:    { type: String, default: null },
+  valid_until:     { type: String, default: null },
+  notes:           { type: String, default: null },
+  history:         { type: [mongoose.Schema.Types.Mixed], default: [] },   // earlier versions when a quote is revised
+  created_at:      { type: String, default: ts },
+  updated_at:      { type: String, default: ts },
 }, opts);
 
 const PermitSchema = new mongoose.Schema({
@@ -761,6 +789,7 @@ function getModels() {
     Permit:      c.model('Permit', PermitSchema, 'permits'),
     ActionItem:  c.model('ActionItem', ActionItemSchema, 'action_items'),
     Attachment:  c.model('Attachment', AttachmentSchema, 'attachments'),
+    FaQuote:     c.model('FaQuote', FaQuoteSchema, 'fa_quotes'),
     TeamMember:  V1TeamMember,
     Idea:        V1Idea,
     ReleaseNote: c.model('ReleaseNote', ReleaseNoteSchema, 'release_notes'),

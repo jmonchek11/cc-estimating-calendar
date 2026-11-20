@@ -35,6 +35,8 @@ const teamMemberSchema = new mongoose.Schema({
   // Can create/edit Permit records (Permits page) — Pat McCreesh's job.
   // Admins can always do it too; this just lets a non-admin own the workflow.
   permit_manager: { type: Boolean, default: false },
+  // Provides the Potter fire alarm quotes (parts & smarts) that estimators request on a bid — Joe.
+  fa_quoter: { type: Boolean, default: false },
   notification_prefs: {
     assigned: { type: Boolean, default: true },
     followup: { type: Boolean, default: true },

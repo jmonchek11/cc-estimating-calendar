@@ -294,6 +294,27 @@ function emailActionItem(bid, item, recipientName, actorName, kind, assigneeName
   };
 }
 
+function emailFaQuote(bid, q, recipientName, actorName, kind) {
+  const label = bid.project_name || bid.bid_number || 'Unnamed';
+  const link = bid.project_id && bid.bid_id ? `${APP_URL}/#project/${bid.project_id}/bid/${bid.bid_id}` : APP_URL;
+  const money = (n) => n == null ? '—' : '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const quoted = kind === 'quoted';
+  const row = (l, v) => `<tr><td style="padding:4px 14px 4px 0;color:#64748b">${l}</td><td style="padding:4px 0;font-weight:600;text-align:right">${v}</td></tr>`;
+  return {
+    subject: quoted ? `Potter quote ready — ${label}` : `Potter fire alarm quote requested — ${label}`,
+    html: base(`
+      ${iconHeading(`${APP_URL}/icon-active-bids.png`, quoted ? 'Potter Quote Ready' : 'Potter Quote Requested')}
+      <p>Hi <strong>${recipientName}</strong>, <strong>${actorName}</strong> ${quoted ? 'entered the Potter fire alarm quote for this bid' : 'asked you for a Potter fire alarm quote on this bid'}${!quoted && q.due_date ? ` — needed by <strong>${fmtDate(q.due_date)}</strong>` : ''}.</p>
+      ${quoted ? `<table style="margin:10px 0;font-size:14px;border-collapse:collapse">${row('Equipment', money(q.equipment_cost))}${row('Engineering', money(q.engineering_cost))}${row(`Tech time${q.tech_hours ? ' (' + q.tech_hours + ' hr)' : ''}`, money(q.tech_cost))}
+        <tr><td style="padding:8px 14px 0 0;border-top:1px solid #e2e8f0;font-weight:700">Total</td><td style="padding:8px 0 0;border-top:1px solid #e2e8f0;font-weight:800;text-align:right">${money(q.total)}</td></tr></table>
+        ${q.quote_number ? `<p style="margin:4px 0;color:#64748b">Quote #: ${q.quote_number}${q.valid_until ? ' · valid until ' + fmtDate(q.valid_until) : ''}</p>` : ''}${q.notes ? `<p style="margin:8px 0;padding:10px 12px;background:#f1f5f9;border-radius:6px">${q.notes}</p>` : ''}`
+        : (q.request_notes ? `<p style="margin:8px 0;padding:10px 12px;background:#f1f5f9;border-radius:6px">${q.request_notes}</p>` : '')}
+      ${bidTable(bid)}
+      ${actionButtons(bid, { href: link, label: 'Open Bid' })}
+    `),
+  };
+}
+
 function emailDueDateChanged(bid, oldDate, newDate, recipientName, actorName, kind) {
   const label = bid.project_name || bid.bid_number || 'Unnamed';
   const noun = kind === 'co' ? 'change order' : 'bid';
@@ -785,4 +806,4 @@ function emailIdeaStatusChanged(idea, newStatus) {
   };
 }
 
-module.exports = { sendMail, emailOpportunityClosed, emailNewOpportunity, emailCoQueued, emailActionItem, emailAssigned, emailFollowup, emailBidSubmitted, emailPermitUpdate, emailPermitRequired, emailPermitNudge, emailAwarded, emailRoleAwardNotice, emailApprovedToBid, emailForwardBidInvite, emailDueDateChanged, emailReminder, emailWalkthroughSet, emailWalkthroughAssigned, emailWalkthroughReminder, emailDigest, emailIdeaSubmitted, emailIdeaNeedsApproval, emailIdeaStatusChanged, wantsNotification, NOTIFICATION_CATEGORIES };
+module.exports = { sendMail, emailFaQuote, emailOpportunityClosed, emailNewOpportunity, emailCoQueued, emailActionItem, emailAssigned, emailFollowup, emailBidSubmitted, emailPermitUpdate, emailPermitRequired, emailPermitNudge, emailAwarded, emailRoleAwardNotice, emailApprovedToBid, emailForwardBidInvite, emailDueDateChanged, emailReminder, emailWalkthroughSet, emailWalkthroughAssigned, emailWalkthroughReminder, emailDigest, emailIdeaSubmitted, emailIdeaNeedsApproval, emailIdeaStatusChanged, wantsNotification, NOTIFICATION_CATEGORIES };

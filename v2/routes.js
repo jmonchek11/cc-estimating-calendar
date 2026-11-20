@@ -177,7 +177,7 @@ router.get('/api/v2/meta', async (req, res) => {
         // Ideas approval is locked to Carrie specifically (per Joe, 2026-09-16)
         // — surfaced here so the frontend can hide the Approve/Decline buttons
         // from other admins instead of showing them a control that 403s.
-        current_user = { id: m.id, name: m.name, is_admin: !!m.is_admin, can_manage_permits: !!(m.is_admin || m.permit_manager), role: m.role, liberty_apps, notification_prefs: m.notification_prefs, unseen_release_count, can_approve_ideas: require('../idea-approvers').includes(m.email) };
+        current_user = { id: m.id, name: m.name, is_admin: !!m.is_admin, can_manage_permits: !!(m.is_admin || m.permit_manager), is_fa_quoter: !!m.fa_quoter, role: m.role, liberty_apps, notification_prefs: m.notification_prefs, unseen_release_count, can_approve_ideas: require('../idea-approvers').includes(m.email) };
       }
     } catch { /* ignore — current_user stays null */ }
     res.json({ ...meta, current_user });
@@ -633,6 +633,21 @@ router.patch('/api/v2/jobs/:id/permits',      t(async req => {
     return r;
   },
   (req) => ({ action: 'job.update_permits', summary: `Edited permits on job #${req.params.id} (${Object.keys(req.body).join(', ')})`, entity_type: 'job', entity_id: Number(req.params.id) })));
+// Potter fire alarm quotes — request from the in-house quoter, who enters the costs as proof it was done.
+router.post('/api/v2/bids/:id/fa-quote-request', t(async req => {
+    const r = await v2db.requestFaQuote(req.params.id, req.body || {}, req.session.userId);
+    if (!r.existing) notify.notifyFaQuoteRequested(r.id, req.session.userId);
+    return r;
+  },
+  async (req, r) => r.existing ? null : ({ action: 'fa_quote.request', summary: `Requested a Potter FA quote on ${await v2db.bidLabel(req.params.id)}`, entity_type: 'bid', entity_id: Number(req.params.id) })));
+router.get('/api/v2/fa-quotes/:id',           async (req, res) => { try { res.json(await v2db.getFaQuoteDetail(req.params.id, req.session.userId)); } catch (e) { res.status(400).json({ error: e.message }); } });
+router.post('/api/v2/fa-quotes/:id/quote',    t(async req => {
+    const r = await v2db.enterFaQuote(req.params.id, req.body || {}, req.session.userId);
+    notify.notifyFaQuoteEntered(req.params.id, req.session.userId);
+    return r;
+  },
+  async (req, r) => { const q = await v2db.loadFaQuote(req.params.id).catch(() => null); return { action: 'fa_quote.quoted', summary: `Entered the Potter FA quote${r.revised ? ' (revised)' : ''} — $${Number(r.total).toLocaleString()}`, entity_type: 'bid', entity_id: q ? q.bid_id : null }; }));
+router.post('/api/v2/fa-quotes/:id/cancel',   t(req => v2db.cancelFaQuote(req.params.id, req.session.userId)));
 // Action Items — per-bid estimating to-dos. Everyone can read/create; completing emails the bid's estimator.
 router.get('/api/v2/action-items',            async (req, res) => { try { res.json(await v2db.getActionItems()); } catch (e) { res.status(500).json({ error: e.message }); } });
 router.post('/api/v2/action-items',           t(async req => {

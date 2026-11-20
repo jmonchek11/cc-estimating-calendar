@@ -321,6 +321,7 @@ async function getProjectDetail(projectId) {
 
   const fmtBid = (b) => ({
     id: b._id,
+    fa_quote: fmtFaq(faQuotes.filter(q => q.bid_id === b._id).sort((a, c) => c._id - a._id)[0]),
     action_items: openActionItems.filter(i => i.bid_id === b._id).map(fmtAI),
     bid_number: b.bid_number,
     stage: b.stage,
@@ -420,6 +421,8 @@ async function getProjectDetail(projectId) {
   });
 
   const srcPdf = await sourcePdfMap(cos);
+  const faQuotes = await M.FaQuote.find({ bid_id: { $in: bidIds }, status: { $ne: 'cancelled' } }).lean();
+  const fmtFaq = (q) => q ? ({ id: q._id, status: q.status, assignee: tm[q.assigned_to] || null, requested_by: tm[q.requested_by] || null, due_date: q.due_date, total: q.total }) : null;
   const fmtCo = (co) => ({
     id: co._id,
     source_pdf: co.source_pdf_id ? (srcPdf[co.source_pdf_id] || null) : null,
@@ -703,7 +706,7 @@ async function getMeta() {
   ]);
   return {
     companies: companies.map(c => ({ id: c._id, name: c.name, type: c.type, street: c.street || null, city: c.city || null, state: c.state || null, zip: c.zip || null, phone: c.phone || null })),
-    team: team.map(t => ({ id: t._id, name: t.name, initials: t.initials, role: t.role, is_apm: !!t.is_apm })),
+    team: team.map(t => ({ id: t._id, name: t.name, initials: t.initials, role: t.role, is_apm: !!t.is_apm, fa_quoter: !!t.fa_quoter })),
     holidays: getHolidayNamesAround(new Date().getUTCFullYear()),
     vendorCategories: VENDOR_CATEGORIES,
   };
@@ -716,7 +719,7 @@ async function getMeta() {
 async function getTeamV2() {
   const M = getModels();
   const team = await M.TeamMember.find().sort({ name: 1 }).lean();
-  return team.map(t => ({ id: t._id, name: t.name, initials: t.initials, role: t.role, email: t.email, active: !!t.active, is_admin: !!t.is_admin, is_apm: !!t.is_apm, permit_manager: !!t.permit_manager, has_password: !!t.password_hash }));
+  return team.map(t => ({ id: t._id, name: t.name, initials: t.initials, role: t.role, email: t.email, active: !!t.active, is_admin: !!t.is_admin, is_apm: !!t.is_apm, permit_manager: !!t.permit_manager, fa_quoter: !!t.fa_quoter, has_password: !!t.password_hash }));
 }
 async function createTeamMemberV2({ name, initials, role, email, temp_password }) {
   require_({ name, initials, role }, ['name', 'initials', 'role']);
@@ -742,6 +745,7 @@ async function updateTeamMemberV2(id, data) {
   if ('is_admin' in data) upd.is_admin = !!Number(data.is_admin);
   if ('is_apm' in data) upd.is_apm = !!Number(data.is_apm);
   if ('permit_manager' in data) upd.permit_manager = !!Number(data.permit_manager);
+  if ('fa_quoter' in data) upd.fa_quoter = !!Number(data.fa_quoter);
   const r = await M.TeamMember.updateOne({ _id: Number(id) }, { $set: upd });
   if (!r.matchedCount) throw new Error('Team member not found');
   return { ok: true };
@@ -3070,6 +3074,82 @@ function permitFields(data, existing) {
   }
   return upd;
 }
+// ── Potter fire alarm quotes ───────────────────────────────────────────────────
+const FAQ_COST_FIELDS = ['tech_cost', 'engineering_cost', 'equipment_cost'];
+async function getFaQuoter() {
+  const M = getModels();
+  return M.TeamMember.findOne({ fa_quoter: true, active: 1 }).sort({ _id: 1 }).lean();
+}
+async function loadFaQuote(id) {
+  const q = await getModels().FaQuote.findById(Number(id)).lean();
+  if (!q) throw new Error('Quote request not found');
+  return q;
+}
+// An estimator asks the in-house FA quoter for a Potter quote on a bid. One live request per bid.
+async function requestFaQuote(bidId, data, actorId) {
+  const M = getModels();
+  const bid = await loadBid(bidId);
+  if (!['opportunity', 'active_bid', 'submitted'].includes(bid.stage)) throw new Error('A Potter quote can only be requested on an open bid');
+  const open = await M.FaQuote.findOne({ bid_id: bid._id, status: { $in: ['requested', 'quoted'] } }).lean();
+  if (open) return { id: open._id, existing: true, status: open.status };
+  const quoter = await getFaQuoter();
+  if (!quoter) throw new Error('No one is set up to provide Potter quotes yet — an admin can tick "Potter quote provider" on their profile in Settings → Team.');
+  const id = await nextId('fa_quotes');
+  const due = data.due_date || (bid.due_date ? addWorkingDays(bid.due_date, -1) : null);
+  await M.FaQuote.create({ _id: id, bid_id: bid._id, requested_by: actorId || null, assigned_to: quoter._id, due_date: due, request_notes: data.notes ? String(data.notes).slice(0, 1000) : null });
+  // It also shows on the quoter's My Action Items; it is completed by entering the quote, not by ticking it.
+  await M.ActionItem.create({ _id: await nextId('action_items'), bid_id: bid._id, fa_quote_id: id, title: 'Provide Potter fire alarm quote', assigned_to: quoter._id, created_by: actorId || null, due_date: due, auto_key: `faq:${id}` });
+  return { id, assigned_to: quoter._id, existing: false };
+}
+async function getFaQuoteDetail(id, viewerId) {
+  const M = getModels();
+  const q = await loadFaQuote(id);
+  const [bid, members, viewer] = await Promise.all([M.Bid.findById(q.bid_id).lean(), M.TeamMember.find().lean(), viewerId ? M.TeamMember.findById(Number(viewerId)).lean() : null]);
+  const proj = bid ? await M.Project.findById(bid.project_id).lean() : null;
+  const tm = teamMap(members);
+  return {
+    id: q._id, bid_id: q.bid_id, project_id: bid?.project_id || null, project: proj?.name || '—', bid_number: bid?.bid_number || null,
+    status: q.status, requested_by: tm[q.requested_by] || null, requested_at: q.requested_at, assignee: tm[q.assigned_to] || null,
+    due_date: q.due_date, request_notes: q.request_notes,
+    quoted_at: q.quoted_at, quoted_by: tm[q.quoted_by] || null,
+    tech_hours: q.tech_hours, tech_cost: q.tech_cost, engineering_cost: q.engineering_cost, equipment_cost: q.equipment_cost, total: q.total,
+    quote_number: q.quote_number, valid_until: q.valid_until, notes: q.notes,
+    history: (q.history || []).map(h => ({ ...h, quoted_by: tm[h.quoted_by] || null })),
+    can_quote: !!(viewer && (viewer.is_admin || viewer.fa_quoter || q.assigned_to === viewer._id)),
+    can_cancel: !!(viewer && (viewer.is_admin || viewer._id === q.requested_by || viewer._id === q.assigned_to)),
+  };
+}
+// The quoter enters the costs. This is the record that the quote was provided; re-entering revises it
+// and keeps the earlier version in history.
+async function enterFaQuote(id, data, actorId) {
+  const M = getModels();
+  const q = await loadFaQuote(id);
+  if (q.status === 'cancelled') throw new Error('This request was cancelled');
+  const actor = actorId ? await M.TeamMember.findById(Number(actorId)).lean() : null;
+  if (!(actor?.is_admin || actor?.fa_quoter || q.assigned_to === Number(actorId))) throw new Error('Only the Potter quote provider (or an admin) can enter this quote');
+  const num = (v) => (v === '' || v == null) ? null : Number(v);
+  const vals = { tech_hours: num(data.tech_hours), tech_cost: num(data.tech_cost), engineering_cost: num(data.engineering_cost), equipment_cost: num(data.equipment_cost) };
+  for (const [k, v] of Object.entries(vals)) if (v != null && (!Number.isFinite(v) || v < 0)) throw new Error('Costs and hours must be numbers, zero or more');
+  const total = FAQ_COST_FIELDS.reduce((s, k) => s + (vals[k] || 0), 0);
+  if (!(total > 0)) throw new Error('Enter at least one cost (equipment, engineering or tech time)');
+  const upd = { ...vals, total, quote_number: data.quote_number ? String(data.quote_number).trim().slice(0, 60) : null, valid_until: data.valid_until || null,
+    notes: data.notes ? String(data.notes).slice(0, 2000) : null, status: 'quoted', quoted_at: ts(), quoted_by: actorId || null, updated_at: ts() };
+  const set = { $set: upd };
+  if (q.status === 'quoted') set.$push = { history: { quoted_at: q.quoted_at, quoted_by: q.quoted_by, tech_hours: q.tech_hours, tech_cost: q.tech_cost, engineering_cost: q.engineering_cost, equipment_cost: q.equipment_cost, total: q.total, quote_number: q.quote_number, notes: q.notes } };
+  await M.FaQuote.updateOne({ _id: q._id }, set);
+  await M.ActionItem.updateMany({ fa_quote_id: q._id, status: 'open' }, { $set: { status: 'done', completed_at: ts(), completed_by: actorId || null, updated_at: ts() } });
+  return { id: q._id, total, revised: q.status === 'quoted' };
+}
+async function cancelFaQuote(id, actorId) {
+  const M = getModels();
+  const q = await loadFaQuote(id);
+  const actor = actorId ? await M.TeamMember.findById(Number(actorId)).lean() : null;
+  if (!(actor?.is_admin || q.requested_by === Number(actorId) || q.assigned_to === Number(actorId))) throw new Error('Only the requester, the quote provider, or an admin can cancel this');
+  await M.FaQuote.updateOne({ _id: q._id }, { $set: { status: 'cancelled', updated_at: ts() } });
+  await M.ActionItem.deleteMany({ fa_quote_id: q._id, status: 'open' });
+  return { id: q._id };
+}
+
 // ── Action Items ──────────────────────────────────────────────────────────────
 // Simple per-bid to-dos. Anyone can see them; the assignee (or the creator, the bid's
 // estimator, or an admin) can mark one done, which emails the bid's estimator.
@@ -3087,7 +3167,7 @@ async function fmtActionItems(items) {
   return items.map(i => {
     const b = bidBy[i.bid_id] || {};
     return {
-      id: i._id, bid_id: i.bid_id || null, general: !i.bid_id, bid_number: b.bid_number || null, project_id: b.project_id || null, project: i.bid_id ? (pName[b.project_id] || '—') : 'General',
+      id: i._id, bid_id: i.bid_id || null, fa_quote_id: i.fa_quote_id || null, general: !i.bid_id, bid_number: b.bid_number || null, project_id: b.project_id || null, project: i.bid_id ? (pName[b.project_id] || '—') : 'General',
       bid_stage: b.stage || null, estimator: tm[b.estimator_id] || null,
       title: i.title, due_date: i.due_date || null, status: i.status, recur: i.recur || null, occurrence: i.occurrence || 1,
       assignee: tm[i.assigned_to] || null, created_by: tm[i.created_by] || null,
@@ -3227,6 +3307,7 @@ async function updateActionItem(id, data, actorId) {
   const item = await M.ActionItem.findById(Number(id)).lean();
   if (!item) throw new Error('Action item not found');
   if (!(await canTouchActionItem(item, actorId))) throw new Error('Only the assignee, the creator, or the bid\'s estimator can edit this');
+  if (item.fa_quote_id && ('bid_id' in data || 'assigned_to' in data)) throw new Error('This is a Potter quote request — change who it is assigned to from the quote request itself.');
   const upd = { updated_at: ts() };
   if ('title' in data) {
     const title = String(data.title || '').trim();
@@ -3265,6 +3346,10 @@ async function setActionItemDone(id, done, actorId) {
   await M.ActionItem.updateOne({ _id: item._id }, { $set: done
     ? { status: 'done', completed_at: ts(), completed_by: actorId || null, updated_at: ts() }
     : { status: 'open', completed_at: null, completed_by: null, updated_at: ts() } });
+  if (done && item.fa_quote_id) {
+    const q = await M.FaQuote.findById(item.fa_quote_id).lean();
+    if (q && q.status === 'requested') throw new Error('Enter the quote costs to complete this request.');
+  }
   let next_id = null;
   if (done && item.status === 'open' && item.recur) {
     const r = item.recur, today = ts().slice(0, 10);
@@ -5602,7 +5687,7 @@ module.exports = {
   getCompanyCommunications, getContactCommunications, getAllCommunications,
   addBidCustomerContact, removeBidCustomerContact, setBidCustomerPortalUrl,
   awardSubmission, notAwardSubmission, revertAward, revertNotAwarded, closeBid, approveToBid, unapproveToBid, logFollowupV2, updateFollowup,
-  createLegacyJob, updateJob, updateJobPermits, setJobTurnover, previewRfcPdf, getAttachment, getTurnovers, getActionItems, createActionItem, updateActionItem, setActionItemDone, deleteActionItem, fmtActionItems, getPermitsOverview, createPermit, updatePermit, addPermitUpdate, loadJob, permitAction, getStalePermits, markPermitsNudged, deletePermit, permitJobNumber,
+  createLegacyJob, updateJob, updateJobPermits, setJobTurnover, requestFaQuote, getFaQuoteDetail, enterFaQuote, cancelFaQuote, loadFaQuote, previewRfcPdf, getAttachment, getTurnovers, getActionItems, createActionItem, updateActionItem, setActionItemDone, deleteActionItem, fmtActionItems, getPermitsOverview, createPermit, updatePermit, addPermitUpdate, loadJob, permitAction, getStalePermits, markPermitsNudged, deletePermit, permitJobNumber,
   createChangeOrder, submitCO, approveCO, notApproveCO, voidCO, reopenCO, reviseCO,
   createCoRequest, approveCoRequest, unapproveCoRequest, startCoRequest,
   _norm, resolveCompanyByName, ensureBidCustomer, teamMap,
