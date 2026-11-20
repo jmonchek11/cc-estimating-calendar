@@ -1243,6 +1243,10 @@ async function getVendors({ category, brand, search } = {}) {
   ]);
   const companyById = {}; companies.forEach(c => companyById[c._id] = { id: c._id, name: c.name });
   let out = await Promise.all(contacts.map(c => fmtContact(c, companyById)));
+  // The in-house Potter quote provider listed as a vendor: selecting them for an RFQ is tracked as a Potter quote request.
+  const quoters = await M.TeamMember.find({ fa_quoter: true, active: 1 }).lean();
+  const quoterEmails = new Set(quoters.map(q => (q.email || '').toLowerCase()).filter(Boolean));
+  out.forEach(c => { c.is_fa_quoter = !!(c.email && quoterEmails.has(String(c.email).toLowerCase())); });
   if (category) out = out.filter(c => c.vendor_categories.includes(category));
   if (brand) { const needle = brand.toLowerCase(); out = out.filter(c => c.brands.some(b => b.toLowerCase().includes(needle))); }
   if (search) {

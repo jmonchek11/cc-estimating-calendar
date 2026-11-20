@@ -6866,7 +6866,7 @@ function openRfqModal() {
       <div class="v2-modal-bd">
         <div class="v2-field">
           <label>Vendors — BCC'd (${vendors.length})${skipped ? ` <span style="font-weight:400;color:#92400e">· ${skipped} skipped, no email on file</span>` : ''}</label>
-          <div style="font-size:12px;color:var(--text-muted);line-height:1.6;max-height:100px;overflow-y:auto">${vendors.map(v => `${esc(v.company?.name || '—')} — ${esc(v.email)}`).join('<br>')}</div>
+          <div style="font-size:12px;color:var(--text-muted);line-height:1.6;max-height:100px;overflow-y:auto">${vendors.map(v => `${esc(v.company?.name || '—')} — ${esc(v.email)}${v.is_fa_quoter ? ' <span class="badge" style="background:#fee2e2;color:#b91c1c;font-size:10px">POTTER QUOTES · in-house</span>' : ''}`).join('<br>')}</div>
         </div>
         <div class="v2-field" style="position:relative">
           <label>Link to a Bid <span style="font-weight:400;color:var(--text-muted)">(optional — fills in project/bid #/due date below)</span></label>
@@ -6886,6 +6886,7 @@ function openRfqModal() {
       </div>
     </div>`;
   document.body.appendChild(ov);
+  renderRfqFaOption();
 }
 let RFQ_BID_SEARCH_TIMER = null;
 function onRfqBidSearch() {
@@ -6907,9 +6908,19 @@ function onRfqBidSearch() {
 // Optional: send the same request to the in-house Potter quote provider through the app, so it is
 // tracked on the bid and they are notified (the vendors still get the email as before).
 function faQuoterName() { return (META?.team || []).find(t => t.fa_quoter)?.name || null; }
+function rfqHasInternalQuoter() { return RFQ_STATE.vendors.some(v => v.is_fa_quoter); }
 function renderRfqFaOption() {
   const box = document.getElementById('rfq-fa'); if (!box) return;
   const name = faQuoterName();
+  if (rfqHasInternalQuoter()) {
+    // The Potter quote provider is one of the vendors: it is always tracked as a Potter request on the linked bid.
+    const q = RFQ_STATE.vendors.find(v => v.is_fa_quoter);
+    box.innerHTML = `<div style="display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid #fecaca;background:#fef2f2;border-radius:8px;font-size:13px">
+      <span style="flex-shrink:0">${potterLogo('dashed', 30)}</span>
+      <span><strong>${esc(q.full_name || name || 'The Potter quote provider')} is in this request.</strong> ${RFQ_STATE.bid?.id ? 'It will be tracked on the bid as a Potter quote request and they are notified.' : '<span style="color:#b91c1c;font-weight:600">Link a bid above</span> so it is tracked as a Potter quote request (and shows on their dashboard).'}</span></div>
+      <div id="rfq-fa-msg" style="font-size:12px;color:#166534;margin-top:4px"></div>`;
+    return;
+  }
   if (!RFQ_STATE.bid?.id || !name) { box.innerHTML = ''; return; }
   box.innerHTML = `<label class="v2-check" style="display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border:1px solid #fecaca;background:#fef2f2;border-radius:8px;font-size:13px;margin:0">
     <input type="checkbox" id="rfq-fa-check" style="margin-top:3px"><span><span style="display:inline-flex;vertical-align:-4px;margin-right:6px">${potterLogo('dashed', 20)}</span><strong>Also request a Potter fire alarm quote from ${esc(name)}</strong><br><span style="color:var(--text-muted);font-size:12px">Tracked on the bid and ${esc(name.split(' ')[0])} is notified — separate from the vendor email below.</span></span></label>
@@ -6917,11 +6928,15 @@ function renderRfqFaOption() {
 }
 // Returns false if the request failed (so the email isn't opened with the quote silently missing).
 async function rfqMaybeRequestFa() {
-  if (!document.getElementById('rfq-fa-check')?.checked || !RFQ_STATE.bid?.id) return true;
+  const internal = rfqHasInternalQuoter();
+  if (!internal && !document.getElementById('rfq-fa-check')?.checked) return true;
+  if (!RFQ_STATE.bid?.id) {
+    return internal ? confirm('No bid is linked, so the Potter quote request will NOT be tracked on a bid or show on their dashboard. Open the email anyway?') : true;
+  }
   try {
     const r = await api('POST', `/api/v2/bids/${RFQ_STATE.bid.id}/fa-quote-request`, { due_date: RFQ_STATE.bid.vendor_due_date || null });
     const msg = document.getElementById('rfq-fa-msg'); if (msg) msg.textContent = r.existing ? '✓ A Potter quote was already requested on this bid.' : `✓ Potter quote requested from ${faQuoterName()}.`;
-    document.getElementById('rfq-fa-check').checked = false;
+    const chk = document.getElementById('rfq-fa-check'); if (chk) chk.checked = false;
     return true;
   } catch (e) { alert('Could not request the Potter quote: ' + e.message); return false; }
 }
