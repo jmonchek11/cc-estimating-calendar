@@ -875,6 +875,8 @@ async function createOpportunity({ project_id, project_name, notes, description,
   await M.Bid.create({ _id: bidId, project_id: pid, stage: startStage, notes: notes || null, due_date: due_date || null, due_time: due_time || null, rfi_due_date: rfi_due_date || null, rfi_due_time: rfi_due_time || null, date_invited: date_invited || null, owner_id: ownerId, source: source || null, cm_portal_url: cm_portal_url || null, who_will_bid: who_will_bid || null, is_budget: Number(is_budget) === 1 });
 
   const { newContacts } = await attachCustomersAndContacts(bidId, { company_ids, new_companies, contact_ids_by_company, new_contacts_by_company });
+  // Optional bid portal link entered up front: it is each customer's portal until set differently per customer.
+  if (cm_portal_url && String(cm_portal_url).trim()) await M.BidCustomer.updateMany({ bid_id: bidId, portal_url: null }, { $set: { portal_url: String(cm_portal_url).trim() } });
 
   const actorId = created_by ? Number(created_by) : null;
   const proj = await M.Project.findById(pid).lean();
@@ -917,6 +919,10 @@ async function promoteLead(id, data, actorId) {
   } });
 
   const { newContacts } = await attachCustomersAndContacts(bid._id, data);
+  if (data.cm_portal_url && String(data.cm_portal_url).trim()) {
+    await M.Bid.updateOne({ _id: bid._id }, { $set: { cm_portal_url: String(data.cm_portal_url).trim() } });
+    await M.BidCustomer.updateMany({ bid_id: bid._id, portal_url: null }, { $set: { portal_url: String(data.cm_portal_url).trim() } });
+  }
 
   const proj = await M.Project.findById(bid.project_id).lean();
   await events.safeEmit('bid.stage_changed', {
@@ -5130,7 +5136,9 @@ async function deleteBid(id, opts = {}) {
     await M.BidGateTask.deleteMany({ bid_id: bid._id });
   }
   await M.Bid.deleteOne({ _id: bid._id });
-  return { deleted: bid._id, label };
+  const proj = await M.Project.findById(bid.project_id).lean();
+  const leftover = (await M.Bid.countDocuments({ project_id: bid.project_id })) + (await M.Job.countDocuments({ project_id: bid.project_id }));
+  return { deleted: bid._id, label, project_id: bid.project_id, project_name: proj?.name || null, project_empty: leftover === 0 };
 }
 
 // ── Replay cleanup overrides onto freshly-imported data (called by import.js) ──

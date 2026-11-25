@@ -139,6 +139,9 @@
   .fa-logo { border: 0; background: none; padding: 0; cursor: pointer; line-height: 0; border-radius: 50%; transition: transform .15s; }
   .fa-logo:hover { transform: scale(1.12); }
   .fa-logo:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  /* Log a Call / I'm Out: when one would sit on top of a bid card's ⋯ button or its open menu, it fades and lets clicks through. */
+  #mobile-fab, #ooo-fab { transition: transform .1s ease, box-shadow .15s ease, opacity .18s ease; }
+  #mobile-fab.fab-yield, #ooo-fab.fab-yield { opacity: .14; pointer-events: none; }
   /* Action Items */
   .ai-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 18px; }
   .ai-stat { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
@@ -2497,14 +2500,6 @@ async function renderDashboard() {
       <button class="v2-btn blue dash-action-mobile" style="padding:8px 14px;font-size:12px" onclick="actDashAddMenu()">+ Add ▾</button>
     </div>
     ${dashActionItemsCardHtml(d)}
-    ${(d.turnoverNeeded || []).length ? `<div style="border:1px solid #fed7aa;background:#fff7ed;border-radius:10px;padding:10px 14px;margin-bottom:14px">
-      <div style="font-weight:700;font-size:13px;color:#c2410c;margin-bottom:6px">Estimating Turnover not filled out (${d.turnoverNeeded.length}) — is it a &gt;150hr job?</div>
-      ${d.turnoverNeeded.slice(0, 8).map(t => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:3px 0;font-size:12.5px">
-        <a href="#" onclick="event.preventDefault();renderProjectPage(${t.project_id})" style="flex:1;min-width:160px;color:var(--text);font-weight:600">${t.job_number ? esc(t.job_number) + ' — ' : ''}${esc(t.project)}</a>
-        <button class="v2-btn green" style="padding:3px 12px;font-size:11px" onclick="actSetTurnover(${t.id}, 1)">Yes</button>
-        <button class="v2-btn blue" style="padding:3px 12px;font-size:11px" onclick="actSetTurnover(${t.id}, 0)">No</button></div>`).join('')}
-      ${d.turnoverNeeded.length > 8 ? `<div style="font-size:11.5px;color:var(--text-muted)">+ ${d.turnoverNeeded.length - 8} more</div>` : ''}
-    </div>` : ''}
     <div class="stat-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px">
       ${stat('Opportunities', d.pipeline.opportunity, '', '#3b82f6', "renderBidList('opportunity')")}
       ${stat('Active Bids', d.pipeline.active_bid, '', '#f59e0b', "renderBidList('active_bid')")}
@@ -3336,6 +3331,26 @@ function bidNeedsFirstSubmission(b) {
 // menu instead of permanently occupying space next to the one thing you
 // actually do most of the time.
 let BC_MENU_SEQ = 0;
+// Keep the floating Log a Call / I'm Out buttons from blocking a card's ⋯ button (or the menu it opens).
+(function fabYield() {
+  let queued = false;
+  const overlaps = (a, b, m) => a.left < b.right + m && a.right > b.left - m && a.top < b.bottom + m && a.bottom > b.top - m;
+  function check() {
+    queued = false;
+    const targets = [...document.querySelectorAll('.bc-btn-dots, .bc-dropdown.open')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
+    for (const id of ['mobile-fab', 'ooo-fab']) {
+      const fab = document.getElementById(id); if (!fab) continue;
+      const fr = fab.getBoundingClientRect();   // fading only changes opacity, so the measurement is the same either way
+      fab.classList.toggle('fab-yield', targets.some(t => overlaps(fr, t, 6)));   // no change when unchanged, so no observer loop
+    }
+  }
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(check); } };
+  window.addEventListener('scroll', queue, { capture: true, passive: true });
+  window.addEventListener('resize', queue);
+  document.addEventListener('click', () => setTimeout(queue, 0));
+  new MutationObserver(queue).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+  setTimeout(queue, 500);
+})();
 function toggleBcMenu(id) {
   document.querySelectorAll('.bc-dropdown.open').forEach(el => { if (el.id !== id) el.classList.remove('open'); });
   document.getElementById(id)?.classList.toggle('open');
@@ -3383,6 +3398,7 @@ function bidActions(b) {
     // Project" — per Keegan/Connor, so the old one stops cluttering Bids
     // to Follow Up On without deleting its real history.
     if (['opportunity', 'active_bid', 'submitted'].includes(b.stage)) menu.push({ label: '☑ Add action item', fn: `actNewActionItem(${b.id})` });
+    if (CURRENT_USER?.is_admin && !['awarded', 'not_awarded'].includes(b.stage)) menu.push({ label: '🗑 Delete bid (admin)', fn: `actDeleteBidFromCard(${b.id},'${escJs(b.bid_number || 'this bid')}')`, danger: true });
     if (['opportunity', 'active_bid', 'submitted'].includes(b.stage) && !b.fa_quote) menu.push({ label: 'Request Potter FA quote', fn: `actRequestFaQuote(${b.id})` });
     if (canEditBid && BID_EDITABLE_STAGES.includes(b.stage)) menu.push({ label: '⊘ Mark Superseded', fn: `actMarkSuperseded(${b.id},'${escJs(b.bid_number || 'this bid')}')`, danger: true });
   }
@@ -4202,6 +4218,7 @@ async function actNewOpportunity() {
       onChange: () => renderOppContactPickers(contactsByCompany) },
     { id: 'opp_contacts_section', type: 'custom' },
     { id: 'notes', label: 'Additional Notes — why are we considering this?', type: 'textarea', required: true, placeholder: 'Why are we considering this?' },
+    { id: 'cm_portal_url', label: 'Bid Portal Link (optional)', type: 'text', placeholder: 'https://… — the GC / CM bid portal, if there is one' },
     { id: 'rfi_due_date', label: 'RFI Due Date (not required)', type: 'date' },
     { id: 'rfi_due_time', label: 'RFI Due Time (optional)', type: 'time' },
     // CM/GC Bid Portal Link moved to the Customers section (per-customer,
@@ -4362,6 +4379,7 @@ async function actPromoteLead(bidId) {
       onChange: () => renderOppContactPickers(contactsByCompany) },
     { id: 'opp_contacts_section', type: 'custom' },
     { id: 'notes', label: 'Additional Notes — why are we considering this?', type: 'textarea', required: true, value: bidDetail?.notes, placeholder: 'Why are we considering this?' },
+    { id: 'cm_portal_url', label: 'Bid Portal Link (optional)', type: 'text', value: bidDetail?.cm_portal_url, placeholder: 'https://… — the GC / CM bid portal, if there is one' },
     { id: 'rfi_due_date', label: 'RFI Due Date (not required)', type: 'date', value: bidDetail?.rfi_due_date },
     { id: 'rfi_due_time', label: 'RFI Due Time (optional)', type: 'time', value: bidDetail?.rfi_due_time },
   ], data => {
@@ -4580,6 +4598,21 @@ function actToggleProjectOnHold(projectId, onHold) {
   ], data => api('POST', `/api/v2/projects/${projectId}/on-hold`, { on_hold: true, until_date: data.until_date }).then(() => renderProjectPage(projectId)), 'Put On Hold', 'amber');
 }
 
+// Delete a bid from its own card (admin). Works for any bid nobody has decided on yet — a submitted-but-pending
+// bid is deleted along with its submissions. If that leaves the project with nothing in it, offer to remove the project too.
+async function actDeleteBidFromCard(bidId, label) {
+  if (!confirm(`Permanently delete ${label}? Use this for a duplicate or a bid entered by mistake. Any submissions, follow-ups and action items on it are deleted too. It cannot be undone.\n\n(The app refuses if a customer already has an award / not-awarded decision on it, or a job came from it.)`)) return;
+  let r;
+  try { r = await api('DELETE', `/api/v2/admin/bid/${bidId}?force=1`); }
+  catch (e) { alert('Could not delete: ' + e.message); return; }
+  let projectGone = false;
+  if (r.project_empty && confirm(`That was the only thing on "${r.project_name || 'this project'}". Delete the empty project too?`)) {
+    try { await api('DELETE', `/api/v2/admin/project/${r.project_id}`); projectGone = true; } catch (e) { alert('Bid deleted, but the project could not be removed: ' + e.message); }
+  }
+  if (projectGone && VIEW.name === 'project') { closeFlyout?.(); navigate('projects'); return; }
+  closeFlyout?.();
+  await refresh();
+}
 function actDeleteSupersededBid(bidId, label) {
   if (!confirm(`Permanently delete this copy of ${label}? Use this only for an accidental duplicate. Any submissions on it are deleted too. It cannot be undone. (The app refuses if a customer already has an award/not-awarded decision on it, or a job came from it.)`)) return;
   api('DELETE', `/api/v2/admin/bid/${bidId}?force=1`).then(refresh).catch(e => alert('Could not delete: ' + e.message));
