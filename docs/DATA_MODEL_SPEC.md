@@ -661,3 +661,9 @@ One row per to-do on a bid (`action_items`): `bid_id`, `title`, `assigned_to`, `
 ## FaQuote — Potter fire alarm quote (added 2026-11-20)
 
 An estimator asks the in-house FA quoter (TeamMember flagged `fa_quoter`, set in Settings → Team) for a parts & smarts quote on a bid — separate from sub-estimators. One live request per bid. `fa_quotes`: `bid_id`, `requested_by`, `assigned_to`, `due_date`, `request_notes`, `status` (requested|quoted|cancelled), the entered costs (`equipment_cost`, `engineering_cost`, `tech_hours`, `tech_cost`, `total`, `quote_number`, `valid_until`, `notes`) and `history[]` of earlier versions when revised. Requesting emails the quoter and creates an auto action item (`ActionItem.fa_quote_id`) that can only be completed by entering the costs. Entering emails the requester and the bid's estimator. Entry points: bid card ⋯ menu and a checkbox in the Vendors RFQ modal when a bid is linked. The bid card shows the Potter mark: dotted outline while requested, solid once quoted.
+
+## Awarded amount edit, turnover columns, vendor export (2026-12-02)
+
+- **Awarded amount/date editable by admins any time.** `bid_submission.award_amount` and `award_date` are admin-editable (Edit Submission form, awarded submissions only). The PATCH route returns 403 for non-admins touching either field, and `adminUpdate` rejects them on a submission that is not awarded. Editing `award_date` also updates `Bid.award_date` and the winning `Job.award_date`; `recomputeBidHeadline` picks up the new `award_amount`. No event is re-emitted (the `bid.awarded` event is a point-in-time copy).
+- **Estimating Turnover** rows now carry `estimator` (the winning bid's estimator); the table shows Job # and Estimator columns, and a blank cell links to the project.
+- **Vendors export:** `GET /api/v2/vendors/export.xlsx?category=&search=` returns the filtered vendor list as .xlsx.

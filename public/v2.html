@@ -4890,7 +4890,7 @@ function findBidForSubmission(subId) {
 function actEditSubmission(subId) {
   const s = findSubmission(subId) || {};
   const fields = [
-    { id: 'amount', label: 'Amount $', type: 'currency', required: true, value: s.amount },
+    { id: 'amount', label: s.outcome === 'awarded' ? 'Bid amount $ (as submitted)' : 'Amount $', type: 'currency', required: true, value: s.amount },
     { id: 'date_submitted', label: 'Date Submitted', type: 'date', required: true, value: s.date_submitted },
     { id: 'approved_by', label: 'Approved By', type: 'select', required: true, value: s.approved_by, options: nameOpts(['estimator', 'sales']) },
     { id: 'submission_type', label: 'Type', type: 'select', value: s.submission_type, options: [
@@ -4902,6 +4902,12 @@ function actEditSubmission(subId) {
       options: [{ value: 1, label: 'Yes — current' }, { value: 0, label: 'No — superseded' }] },
     { id: 'notes', label: 'Notes', type: 'textarea', value: s.notes },
   ];
+  // What was actually awarded (a negotiated price, an add alt…) can be corrected at any time — admins only.
+  if (s.outcome === 'awarded' && CURRENT_USER?.is_admin) {
+    fields.splice(1, 0,
+      { id: 'award_amount', label: 'Awarded amount $ (contract / PO)', type: 'currency', required: true, value: s.award_amount ?? s.amount },
+      { id: 'award_date', label: 'Award date', type: 'date', required: true, value: s.award_date });
+  }
   // The red customer-feedback line shown on a Not Awarded submission (set
   // when marking it Not Awarded) was never actually editable afterward —
   // only this generic Notes field was, which people kept mistaking for it.
@@ -6113,6 +6119,10 @@ async function renderTurnover() {
   catch (e) { main.innerHTML = `<div class="err-card" style="margin:20px">${esc(e.message)}</div>`; return; }
   renderTurnoverBody();
 }
+// A blank Job # or Estimator is fixed on the project itself — the whole cell is the click target.
+function turnFixLink(projectId, label) {
+  return `<a href="#" onclick="event.preventDefault();renderProjectPage(${projectId})" style="display:block;color:#c2410c;font-size:12px;font-weight:600;text-decoration:none" title="Open the project to fill this in">${label} →</a>`;
+}
 function setTurnTab(t) { TURN_STATE.tab = t; renderTurnoverBody(); }
 function renderTurnoverBody() {
   const main = document.getElementById('main'), S = TURN_STATE, rows = S.data.rows;
@@ -6131,10 +6141,12 @@ function renderTurnoverBody() {
     <datalist id="turn-foremen">${(S.data.foremen || []).map(f => `<option value="${esc(f)}">`).join('')}</datalist>
     <div class="card" style="padding:0;overflow-x:auto">
       ${shown.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px">
-        <thead><tr style="border-bottom:1px solid var(--border)">${th('Bid Number')}${th('Job')}${th('Turnover Required?')}${th('Date Scheduled')}${th('PM Assigned')}${th('Foreman Assigned')}</tr></thead>
+        <thead><tr style="border-bottom:1px solid var(--border)">${th('Bid Number')}${th('Job')}${th('Job #')}${th('Estimator')}${th('Turnover Required?')}${th('Date Scheduled')}${th('PM Assigned')}${th('Foreman Assigned')}</tr></thead>
         <tbody>${shown.map(r => `<tr style="border-bottom:1px solid #f1f5f9">
           <td style="padding:7px 10px;font-weight:700" data-sort="${esc(r.bid_number || '')}">${esc(r.bid_number || '—')}</td>
-          <td style="padding:7px 10px"><a href="#" onclick="event.preventDefault();renderProjectPage(${r.project_id})" style="color:var(--text);font-weight:600">${esc(r.project)}</a>${r.job_number ? ` <span style="color:var(--text-muted);font-size:12px">· Job ${esc(r.job_number)}</span>` : ''}</td>
+          <td style="padding:7px 10px"><a href="#" onclick="event.preventDefault();renderProjectPage(${r.project_id})" style="color:var(--text);font-weight:600">${esc(r.project)}</a></td>
+          <td style="padding:7px 10px" data-sort="${esc(r.job_number || '')}">${r.job_number ? esc(r.job_number) : turnFixLink(r.project_id, 'Add job #')}</td>
+          <td style="padding:7px 10px" data-sort="${esc(r.estimator?.name || '')}">${r.estimator ? ini(r.estimator) + ' ' + esc(r.estimator.name) : turnFixLink(r.project_id, 'Add estimator')}</td>
           <td style="padding:7px 10px" data-sort="${r.est_turnover === true ? 'yes' : r.est_turnover === false ? 'no' : ''}"><select style="${inp}${r.est_turnover == null ? ';border-color:#fdba74;background:#fff7ed' : ''}" onchange="actTurnRow(${r.job_id}, 'est_turnover', this.value)">
             <option value="" ${r.est_turnover == null ? 'selected' : ''}>— answer —</option><option value="1" ${r.est_turnover === true ? 'selected' : ''}>Yes</option><option value="0" ${r.est_turnover === false ? 'selected' : ''}>No</option></select></td>
           <td style="padding:7px 10px" data-sort="${r.est_turnover_date || ''}"><input type="date" value="${r.est_turnover_date || ''}" style="${inp}${r.est_turnover === true && !r.est_turnover_date ? ';border-color:#fdba74;background:#fff7ed' : ''}" onchange="actTurnRow(${r.job_id}, 'est_turnover_date', this.value)"></td>
@@ -6768,6 +6780,7 @@ async function renderVendors() {
     <div class="page-header">
       <div><div class="page-title">${pageIcon('vendors')} Vendors</div><div class="page-subtitle" id="vd-count">${VENDORS_STATE.rows.length} vendor contacts</div></div>
       <div style="display:flex;gap:8px">
+        <button class="v2-btn outline" onclick="exportVendorsExcel()">⬇ Export to Excel</button>
         <button class="v2-btn green" onclick="actNewContact()">+ New Vendor Contact</button>
       </div>
     </div>
@@ -6784,6 +6797,13 @@ async function renderVendors() {
       <div id="vd-body"></div>
     </div>`;
   renderVendorsBody();
+}
+// Downloads what the page is showing: the current search and category carry over.
+function exportVendorsExcel() {
+  const p = new URLSearchParams();
+  if (VENDORS_STATE.category) p.set('category', VENDORS_STATE.category);
+  if (VENDORS_STATE.q.trim()) p.set('search', VENDORS_STATE.q.trim());
+  window.location.href = `/api/v2/vendors/export.xlsx?${p.toString()}`;
 }
 function onVendorsFilterChange() {
   VENDORS_STATE.q = document.getElementById('vd-q')?.value || '';

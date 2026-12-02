@@ -304,7 +304,14 @@ router.post('/api/v2/bids/:id/submit',        t(async req => {
 // Generic edit for any entity: project | bid | job | change_order | bid_submission.
 // Admin-only, EXCEPT a bid/CO's own assigned estimator/salesperson can also
 // edit that specific one — see requireAdminOrAssigned above.
-router.patch('/api/v2/admin/:entity/:id',     requireAdminOrAssigned, t(async req => {
+router.patch('/api/v2/admin/:entity/:id',     requireAdminOrAssigned, async (req, res, next) => {
+  // Award amount / date are admin-only, even for a bid's own estimator or salesperson.
+  if (req.params.entity === 'bid_submission' && ('award_amount' in req.body || 'award_date' in req.body)) {
+    const actor = await maindb.getMember(req.session.userId).catch(() => null);
+    if (!actor?.is_admin) return res.status(403).json({ error: 'Only an admin can change the awarded amount or date' });
+  }
+  next();
+}, t(async req => {
     const oldBid = req.params.entity === 'bid' ? await v2db.loadBid(req.params.id).catch(() => null) : null;
     const oldCO = req.params.entity === 'change_order' ? await v2db.loadCO(req.params.id).catch(() => null) : null;
     const r = await v2db.adminUpdate(req.params.entity, req.params.id, req.body);
@@ -505,6 +512,20 @@ router.patch('/api/v2/contacts/:id',     t(req => v2db.updateContact(req.params.
 router.delete('/api/v2/contacts/:id',    requireAdmin, t(req => v2db.deleteContact(req.params.id)));
 
 router.get('/api/v2/vendors', async (req, res) => { try { res.json(await v2db.getVendors(req.query)); } catch (e) { res.status(500).json({ error: e.message }); } });
+// Vendor list as a spreadsheet — honours the same category and search filters as the Vendors page.
+router.get('/api/v2/vendors/export.xlsx', async (req, res) => {
+  try {
+    const XLSX = require('xlsx');
+    const rows = await v2db.getVendors({ category: req.query.category || undefined, search: req.query.search || undefined });
+    const data = rows.map(c => ({ Company: c.company?.name || '', Name: c.full_name || '', Title: c.title || '', Email: c.email || '', Phone: c.phone || '', Categories: (c.vendor_categories || []).join(', '), Brands: (c.brands || []).join(', '), Notes: c.notes || '' }));
+    const ws = XLSX.utils.json_to_sheet(data.length ? data : [{ Company: 'No vendors match' }]);
+    ws['!cols'] = [30, 24, 22, 32, 16, 28, 28, 40].map(wch => ({ wch }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Vendors');
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="LIS-Vendors-${new Date().toISOString().slice(0, 10)}.xlsx"`);
+    res.send(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 // Reports → Excel. Same filters as the page; one sheet per table so it opens ready to pivot/chart.
 router.get('/api/v2/reports/export.xlsx', async (req, res) => {

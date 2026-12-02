@@ -1767,7 +1767,7 @@ const ADMIN_EDITABLE = {
   job:            ['job_number', 'pm_id', 'apm_id', 'awarded_company_id', 'award_date', 'folder_url'],
   change_order:   ['co_number', 'name', 'due_date', 'start_date', 'estimator_id', 'notes',
                    'estimate_amount', 'date_submitted', 'approved_by', 'approval_date'],
-  bid_submission: ['company_id', 'amount', 'award_amount', 'date_submitted', 'approved_by', 'submission_type', 'notes', 'is_current', 'not_awarded_notes', 'gc_awarded', 'salesperson_id'],
+  bid_submission: ['company_id', 'amount', 'award_amount', 'award_date', 'date_submitted', 'approved_by', 'submission_type', 'notes', 'is_current', 'not_awarded_notes', 'gc_awarded', 'salesperson_id'],
 };
 const NUMERIC_FK = new Set(['estimator_id', 'salesperson_id', 'apm_id', 'pm_id', 'awarded_company_id', 'company_id', 'owner_id']);
 
@@ -1778,6 +1778,10 @@ async function adminUpdate(entity, id, data) {
   // capture the pre-edit doc for project/company so renames can be recorded for replay
   const before = (entity === 'project' || entity === 'company') ? await Model.findById(Number(id)).lean() : null;
   if (entity === 'project' && 'name' in data) requireMaxLength('Project Title', String(data.name || '').trim(), 30);
+  if (entity === 'bid_submission' && ('award_amount' in data || 'award_date' in data)) {
+    const cur = await M.BidSubmission.findById(Number(id)).lean();
+    if (cur && cur.outcome !== 'awarded') throw new Error('Only an awarded submission has an award amount or date');
+  }
   const allowed = ADMIN_EDITABLE[entity];
   const upd = { updated_at: ts() };
   for (const f of allowed) {
@@ -1806,6 +1810,10 @@ async function adminUpdate(entity, id, data) {
   if (entity === 'bid_submission') {
     const sub = await M.BidSubmission.findById(Number(id)).lean();
     if (sub) await recomputeBidHeadline(sub.bid_id);
+    if (sub && sub.outcome === 'awarded' && 'award_date' in upd && upd.award_date) {
+      await M.Bid.updateOne({ _id: sub.bid_id }, { $set: { award_date: upd.award_date, updated_at: ts() } });
+      await M.Job.updateMany({ winning_bid_id: sub.bid_id }, { $set: { award_date: upd.award_date, updated_at: ts() } });
+    }
   }
   // Record renames as overrides so they survive a re-import.
   if (before && 'name' in upd && upd.name && upd.name !== before.name) {
@@ -3204,7 +3212,7 @@ async function getTurnovers() {
       job_id: j._id, project_id: j.project_id, project: pName[j.project_id] || '—', bid_id: j.winning_bid_id,
       bid_number: bidBy[j.winning_bid_id]?.bid_number || null, job_number: j.job_number || null, award_date: j.award_date || null,
       est_turnover: j.est_turnover == null ? null : !!j.est_turnover, est_turnover_date: j.est_turnover_date || null,
-      pm: tm[j.pm_id] || null, foreman: j.foreman || null,
+      pm: tm[j.pm_id] || null, foreman: j.foreman || null, estimator: tm[bidBy[j.winning_bid_id]?.estimator_id] || null,
     })).sort((a, b) => (b.award_date || '').localeCompare(a.award_date || '')),
     foremen: members.filter(m => m.role === 'foreman' && m.active).map(m => m.name),
   };
