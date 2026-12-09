@@ -3713,18 +3713,18 @@ function comboRenderMenu(fid) {
   if (isProject) {
     if (!raw) opts = [];
     else opts = f.options.filter(o => !chosen.has(o.value))
-      .map(o => ({ o, score: _projMatchScore(raw, o.label) }))
+      .map(o => ({ o, score: f.scoreFn ? f.scoreFn(raw, o.label) : _projMatchScore(raw, o.label) }))
       .filter(x => x.score !== null).sort((a, b) => a.score - b.score).slice(0, 6).map(x => x.o);
   } else {
     opts = f.options.filter(o => !chosen.has(o.value) && (!q || o.label.toLowerCase().includes(q))).slice(0, 8);
   }
-  const warn = (isProject && opts.length) ? `<div class="v2-combo-warn">⚠️ Found similar ${noun}${opts.length > 1 ? 's' : ''} below — pick one if it's the same one</div>` : '';
+  const warn = (isProject && opts.length && f.allowNew !== false) ? `<div class="v2-combo-warn">⚠️ Found similar ${noun}${opts.length > 1 ? 's' : ''} below — pick one if it's the same one</div>` : '';
   let html = warn + opts.map(o => `<div class="v2-combo-opt" onmousedown="event.preventDefault();comboPick('${fid}',${o.value})">${esc(o.label)}</div>`).join('');
   const exact = f.options.some(o => o.label.toLowerCase() === q);
   const alreadyNew = (COMBO_STATE[fid] || []).some(s => !s.id && s.name.toLowerCase() === q);
   if (q && !exact && !alreadyNew && f.allowNew !== false)
     html += `<div class="v2-combo-opt v2-combo-new" onmousedown="event.preventDefault();comboAddNew('${fid}')">➕ Create new ${noun} "${esc(raw)}"</div>`;
-  const emptyMsg = isProject ? `No similar ${noun}s found — keep typing to create a new one`
+  const emptyMsg = (isProject && f.allowNew === false) ? (raw ? `No ${noun}s match — try fewer or different words` : `Start typing to find a ${noun}`) : isProject ? `No similar ${noun}s found — keep typing to create a new one`
     : f.allowNew === false ? 'No matches' : `No matches — keep typing to add a new ${noun}`;
   menu.innerHTML = html || `<div class="v2-combo-empty">${emptyMsg}</div>`;
   // Fixed positioning computed from the real on-screen box (see the CSS
@@ -4610,13 +4610,33 @@ async function actDecideRevision(id, approve) {
   try { await api('POST', `/api/v2/revision-requests/${id}/${approve ? 'approve' : 'decline'}`); await refresh(); }
   catch (e) { alert('Failed: ' + e.message); }
 }
+// Word-by-word fuzzy score for long "bid # · project — customers" labels: every typed word must
+// match a label word (substring, or within 1-2 typos). Lower = better; null = no match.
+function _bidTokenScore(query, label) {
+  const toks = _normName(query).split(' ').filter(Boolean); if (!toks.length) return null;
+  const words = _normName(label).split(' ').filter(Boolean);
+  let total = 0;
+  for (const t of toks) {
+    let best = null;
+    for (const w of words) {
+      let sc = null;
+      if (w === t) sc = 0; else if (w.startsWith(t)) sc = 1; else if (w.includes(t)) sc = 2;
+      else if (t.length >= 4 && _lev(t, w) <= (t.length >= 7 ? 2 : 1)) sc = 3;
+      if (sc !== null && (best === null || sc < best)) best = sc;
+    }
+    if (best === null) return null;
+    total += best;
+  }
+  return total / toks.length;
+}
 async function actReviseBid() {
   let subs;
   try { await ensureMeta(); subs = await api('GET', '/api/v2/bid-list?stage=submitted'); } catch (e) { alert('Failed: ' + e.message); return; }
   const rows = subs.filter(b => b.type !== 'co');
   if (!rows.length) { alert('There are no submitted bids to revise.'); return; }
   showForm('↻ Revise Bid', [
-    { id: 'bid_id', label: 'Submitted bid to revise', type: 'select', required: true,
+    { id: 'bid_id', label: 'Submitted bid to revise', type: 'project', noun: 'bid', multi: false, allowNew: false, required: true,
+      scoreFn: _bidTokenScore, placeholder: 'Type a project name, bid # or customer…', hint: 'Fuzzy search — partial or misspelled names still match.',
       options: rows.map(b => ({ value: b.id, label: `${b.bid_number ? b.bid_number + ' · ' : ''}${b.project}${b.customers?.length ? ' — ' + b.customers.join(', ') : ''}` })) },
     { id: 'due_date', label: 'New due date', type: 'date', required: true },
     { id: 'reason', label: 'Reason for repricing', type: 'textarea', required: true, placeholder: 'e.g. GC issued an addendum with revised drawings…' },
