@@ -314,6 +314,7 @@ const CompanySchema = new mongoose.Schema({
   state:      { type: String, default: null },
   zip:        { type: String, default: null },
   phone:      { type: String, default: null },
+  salesperson_ids: { type: [Number], default: [] },              // our sales rep(s) for this company (from the Salesperson Assignments sheet)
   domain:     { type: String, default: null },                   // company URL
   created_at: { type: String, default: ts },
   updated_at: { type: String, default: ts },

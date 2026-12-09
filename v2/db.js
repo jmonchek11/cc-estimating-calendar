@@ -705,7 +705,7 @@ async function getMeta() {
     M.TeamMember.find({ active: 1 }).sort({ name: 1 }).lean(),
   ]);
   return {
-    companies: companies.map(c => ({ id: c._id, name: c.name, type: c.type, street: c.street || null, city: c.city || null, state: c.state || null, zip: c.zip || null, phone: c.phone || null })),
+    companies: companies.map(c => ({ id: c._id, name: c.name, type: c.type, street: c.street || null, city: c.city || null, state: c.state || null, zip: c.zip || null, phone: c.phone || null, salesperson_ids: c.salesperson_ids || [] })),
     team: team.map(t => ({ id: t._id, name: t.name, initials: t.initials, role: t.role, is_apm: !!t.is_apm, fa_quoter: !!t.fa_quoter })),
     holidays: getHolidayNamesAround(new Date().getUTCFullYear()),
     vendorCategories: VENDOR_CATEGORIES,
@@ -1499,6 +1499,20 @@ async function removeBidCustomer(bidCustomerId) {
 
 // Standalone company creation (Contacts page "+ New Company") — same fields
 // the JIS importer captures, for when there's no bid/contact context yet.
+// Our sales rep(s) for a company — shown on Contacts and used to pre-fill Salesperson on bids.
+async function setCompanySalespeople(id, ids) {
+  const M = getModels();
+  const co = await M.Company.findById(Number(id)).lean();
+  if (!co) throw new Error('Company not found');
+  const clean = [...new Set((ids || []).map(Number).filter(Boolean))];
+  if (clean.length) {
+    const found = await M.TeamMember.find({ _id: { $in: clean }, role: 'sales' }).lean();
+    if (found.length !== clean.length) throw new Error('Pick salespeople only');
+  }
+  await M.Company.updateOne({ _id: co._id }, { $set: { salesperson_ids: clean } });
+  return { id: co._id, salesperson_ids: clean };
+}
+
 async function createCompanyV2(data) {
   const M = getModels();
   require_(data, ['name']);
@@ -5771,7 +5785,7 @@ module.exports = {
   getCompanyCommunications, getContactCommunications, getAllCommunications,
   addBidCustomerContact, removeBidCustomerContact, setBidCustomerPortalUrl,
   awardSubmission, notAwardSubmission, revertAward, revertNotAwarded, closeBid, approveToBid, unapproveToBid, logFollowupV2, updateFollowup,
-  createLegacyJob, updateJob, updateJobPermits, setJobTurnover, requestFaQuote, getFaQuoteDetail, enterFaQuote, cancelFaQuote, loadFaQuote, previewRfcPdf, getAttachment, getTurnovers, getActionItems, createActionItem, updateActionItem, setActionItemDone, addActionItemComment, createRevisionRequest, getRevisionRequests, decideRevisionRequest, deleteActionItem, fmtActionItems, getPermitsOverview, createPermit, updatePermit, addPermitUpdate, loadJob, permitAction, getStalePermits, markPermitsNudged, deletePermit, permitJobNumber,
+  createLegacyJob, updateJob, updateJobPermits, setJobTurnover, requestFaQuote, getFaQuoteDetail, enterFaQuote, cancelFaQuote, loadFaQuote, previewRfcPdf, getAttachment, getTurnovers, getActionItems, createActionItem, updateActionItem, setActionItemDone, addActionItemComment, setCompanySalespeople, createRevisionRequest, getRevisionRequests, decideRevisionRequest, deleteActionItem, fmtActionItems, getPermitsOverview, createPermit, updatePermit, addPermitUpdate, loadJob, permitAction, getStalePermits, markPermitsNudged, deletePermit, permitJobNumber,
   createChangeOrder, submitCO, approveCO, notApproveCO, voidCO, reopenCO, reviseCO,
   createCoRequest, approveCoRequest, unapproveCoRequest, startCoRequest,
   _norm, resolveCompanyByName, ensureBidCustomer, teamMap,

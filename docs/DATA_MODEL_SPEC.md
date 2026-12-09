@@ -674,3 +674,7 @@ An estimator asks the in-house FA quoter (TeamMember flagged `fa_quoter`, set in
 - **Search by address.** `getSearchResults` also matches the Project's street/city/state/zip/location (bids, change orders, jobs) and returns `address` on bid rows.
 - **Action item comments.** `ActionItem.comments[] = {author_id, text, at}`; `POST /api/v2/action-items/:id/comments` (anyone). Emails the assignee, creator and bid estimator (not the commenter).
 - **Revise Bid.** New `RevisionRequest` collection (`revision_requests`: bid_id, requested_by, due_date, reason, status pending|approved|declined). `POST /api/v2/revision-requests` (bid must be `submitted`/`not_awarded`, one pending per bid) emails the new-opportunity notify address; `/approve` calls `reactivateBid` (same bid → `active_bid`, new due date, original estimator/PM/salesperson, no Queue) and emails the estimator; `/decline` emails the requester. Pending requests show on the Opportunities page.
+
+## Company sales reps (2026-12-09)
+
+- `Company.salesperson_ids: [Number]` — our sales rep(s) for a company (FK → TeamMember, role `sales`; several allowed, e.g. "Ray/Jim"). Imported once from `Project Management - Sales/04_Resources/Salesperson Assignments.xlsx` (115 matched companies; unmatched sheet rows were skipped, not created). Edited via `PATCH /api/v2/companies/:id/salespeople` (Contacts page → pick a company → Sales rep → Edit). Included in `/meta` companies. The Submit Bid form pre-fills Salesperson from the first customer that has a rep when the bid has none.
