@@ -276,12 +276,25 @@ function emailAssigned(bid, recipientName, actorName, role, scope) {
   };
 }
 
-function emailActionItem(bid, item, recipientName, actorName, kind, assigneeName) {
+function emailActionItem(bid, item, recipientName, actorName, kind, assigneeName, commentText) {
   const label = bid.project_name || bid.bid_number || 'Unnamed';
   const hasBid = !!bid.bid_id;
   const link = bid.project_id && bid.bid_id ? `${APP_URL}/#project/${bid.project_id}/bid/${bid.bid_id}` : APP_URL;
   const done = kind === 'done';
   const fyi = kind === 'assigned_fyi';
+  const cmt = kind === 'comment';
+  const esc2 = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+  if (cmt) return {
+    subject: `New comment on action item — ${label}`,
+    html: base(`
+      ${iconHeading(`${APP_URL}/icon-active-bids.png`, 'New Comment')}
+      <p>Hi <strong>${recipientName}</strong>, <strong>${actorName}</strong> commented on an action item:</p>
+      <p style="font-size:15px;font-weight:700;margin:10px 0">${item.title}</p>
+      <p style="margin:10px 0;padding:10px 12px;background:#f1f5f9;border-radius:8px">${esc2(commentText)}</p>
+      ${hasBid ? bidTable(bid) : ''}
+      ${hasBid ? actionButtons(bid, { href: link, label: 'Open Bid' }) : buttonRow({ href: `${APP_URL}/#action-items`, label: 'Open Action Items' })}
+    `),
+  };
   return {
     subject: done ? `Action item completed — ${label}` : fyi ? `Action item assigned on your bid — ${label}` : `New action item for you — ${label}`,
     html: base(`
@@ -290,6 +303,26 @@ function emailActionItem(bid, item, recipientName, actorName, kind, assigneeName
       <p style="font-size:15px;font-weight:700;margin:10px 0">${item.title}${!done && item.due_date ? ` <span style="font-weight:400;color:#64748b">— due ${fmtDate(item.due_date)}</span>` : ''}</p>
       ${hasBid ? bidTable(bid) : ''}
       ${hasBid ? actionButtons(bid, { href: link, label: 'Open Bid' }) : buttonRow({ href: `${APP_URL}/#action-items`, label: 'Open Action Items' })}
+    `),
+  };
+}
+
+function emailRevisionRequest(bid, rr, recipientName, actorName, requesterName, kind) {
+  const label = bid.project_name || bid.bid_number || 'Unnamed';
+  const link = bid.project_id && bid.bid_id ? `${APP_URL}/#project/${bid.project_id}/bid/${bid.bid_id}` : APP_URL;
+  const esc2 = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+  const head = kind === 'approved' ? 'Bid Revision Approved' : kind === 'declined' ? 'Bid Revision Declined' : 'Bid Revision Requested';
+  const intro = kind === 'approved' ? `<strong>${actorName}</strong> approved a revision of this bid — it is back in Active Bids with a new due date of <strong>${fmtDate(rr.due_date)}</strong>, under the original estimator, PM and salesperson.`
+    : kind === 'declined' ? `<strong>${actorName}</strong> declined your request to revise this bid.`
+    : `<strong>${requesterName}</strong> asked to revise this already-submitted bid — new due date <strong>${fmtDate(rr.due_date)}</strong>. It needs approval in the Opportunities page.`;
+  return {
+    subject: `${head} — ${label}`,
+    html: base(`
+      ${iconHeading(`${APP_URL}/icon-active-bids.png`, head)}
+      <p>Hi <strong>${recipientName}</strong>, ${intro}</p>
+      <p style="margin:10px 0;padding:10px 12px;background:#f1f5f9;border-radius:8px"><strong>Reason for repricing:</strong><br>${esc2(rr.reason)}</p>
+      ${bidTable(bid)}
+      ${actionButtons(bid, { href: kind === 'requested' ? `${APP_URL}/#opportunities` : link, label: kind === 'requested' ? 'Review Request' : 'Open Bid' })}
     `),
   };
 }
@@ -806,4 +839,4 @@ function emailIdeaStatusChanged(idea, newStatus) {
   };
 }
 
-module.exports = { sendMail, emailFaQuote, emailOpportunityClosed, emailNewOpportunity, emailCoQueued, emailActionItem, emailAssigned, emailFollowup, emailBidSubmitted, emailPermitUpdate, emailPermitRequired, emailPermitNudge, emailAwarded, emailRoleAwardNotice, emailApprovedToBid, emailForwardBidInvite, emailDueDateChanged, emailReminder, emailWalkthroughSet, emailWalkthroughAssigned, emailWalkthroughReminder, emailDigest, emailIdeaSubmitted, emailIdeaNeedsApproval, emailIdeaStatusChanged, wantsNotification, NOTIFICATION_CATEGORIES };
+module.exports = { sendMail, emailRevisionRequest, emailFaQuote, emailOpportunityClosed, emailNewOpportunity, emailCoQueued, emailActionItem, emailAssigned, emailFollowup, emailBidSubmitted, emailPermitUpdate, emailPermitRequired, emailPermitNudge, emailAwarded, emailRoleAwardNotice, emailApprovedToBid, emailForwardBidInvite, emailDueDateChanged, emailReminder, emailWalkthroughSet, emailWalkthroughAssigned, emailWalkthroughReminder, emailDigest, emailIdeaSubmitted, emailIdeaNeedsApproval, emailIdeaStatusChanged, wantsNotification, NOTIFICATION_CATEGORIES };

@@ -365,6 +365,50 @@ async function notifyActionItemDone(itemId, actorId) {
     await mailer.sendMail({ to: recipient.email, subject, html });
   } catch (e) { console.error('[v2 notify] action-item done email failed:', e.message); }
 }
+// A new comment goes to the assignee, the creator and the bid's estimator (never the commenter).
+async function notifyActionItemComment(itemId, text, actorId) {
+  try {
+    const M = getModels();
+    const p = await actionItemParts(itemId); if (!p) return;
+    const bid = p.item.bid_id ? await M.Bid.findById(p.item.bid_id).lean() : null;
+    const actor = actorId ? await maindb.getMember(actorId) : null;
+    const ids = [...new Set([p.item.assigned_to, p.item.created_by, bid?.estimator_id].filter(x => x && x !== Number(actorId)))];
+    for (const id of ids) {
+      const r = await emailForV2Member(id);
+      if (!r?.email || !mailer.wantsNotification(r, 'assigned')) continue;
+      const { subject, html } = mailer.emailActionItem(p.shape, p.item, r.name, actor?.name || 'A team member', 'comment', null, text);
+      await mailer.sendMail({ to: r.email, subject, html });
+    }
+  } catch (e) { console.error('[v2 notify] action-item comment email failed:', e.message); }
+}
+// Revise Bid: approvers hear of a request; the estimator is told when it is approved (the bid is back on their
+// dashboard); the requester hears if it is declined.
+async function notifyRevisionRequest(reqId, kind, actorId) {
+  try {
+    const M = getModels();
+    const rr = await M.RevisionRequest.findById(Number(reqId)).lean(); if (!rr) return;
+    const shape = await bidEmailShape(rr.bid_id); if (!shape) return;
+    const bid = await M.Bid.findById(rr.bid_id).lean();
+    const actor = actorId ? await maindb.getMember(actorId) : null;
+    const actorName = actor?.name || 'Someone';
+    const requester = rr.requested_by ? await maindb.getMember(rr.requested_by) : null;
+    const send = async (to, name) => {
+      const { subject, html } = mailer.emailRevisionRequest(shape, rr, name, actorName, requester?.name || 'a team member', kind);
+      await mailer.sendMail({ to, subject, html });
+    };
+    if (kind === 'requested') {
+      const settings = await M.Settings.findById('company').lean();
+      const to = settings?.new_opportunity_notify_email;
+      if (to) await send(to, 'team');
+    } else if (kind === 'approved') {
+      const est = bid?.estimator_id ? await emailForV2Member(bid.estimator_id) : null;
+      if (est?.email && mailer.wantsNotification(est, 'assigned')) await send(est.email, est.name);
+    } else if (kind === 'declined' && rr.requested_by && rr.requested_by !== Number(actorId)) {
+      const rq = await emailForV2Member(rr.requested_by);
+      if (rq?.email) await send(rq.email, rq.name);
+    }
+  } catch (e) { console.error('[v2 notify] revision-request email failed:', e.message); }
+}
 // Potter quote: the quoter is told when one is requested (like a sub-estimator being added)…
 async function notifyFaQuoteRequested(quoteId, actorId) {
   try {
@@ -547,4 +591,4 @@ async function notifyDueDateChanged(kind, id, oldDate, newDate, actorId) {
   } catch (e) { console.error('[v2 notify] due-date-changed email failed:', e.message); }
 }
 
-module.exports = { bidEmailShape, coEmailShape, emailShapeForReminder, notifyBidSubmitted, notifyPermitUpdate, notifyPermitRequired, notifyStalePermits, notifyAwarded, notifyRoleAward, notifyApprovedToBid, notifyOwnerToForwardInvite, notifyAssigned, notifyWalkthroughSet, notifyWalkthroughAssignees, notifyFollowup, notifyDueDateChanged, notifyOpportunityClosed, notifyNewOpportunity, notifyCoQueued, notifyFaQuoteRequested, notifyFaQuoteEntered, notifyActionItemAssigned, notifyActionItemDone, bidRecipients, walkthroughContactInfo, emailForV2Member };
+module.exports = { bidEmailShape, coEmailShape, emailShapeForReminder, notifyBidSubmitted, notifyPermitUpdate, notifyPermitRequired, notifyStalePermits, notifyAwarded, notifyRoleAward, notifyApprovedToBid, notifyOwnerToForwardInvite, notifyAssigned, notifyWalkthroughSet, notifyWalkthroughAssignees, notifyFollowup, notifyDueDateChanged, notifyOpportunityClosed, notifyNewOpportunity, notifyCoQueued, notifyFaQuoteRequested, notifyFaQuoteEntered, notifyActionItemAssigned, notifyActionItemDone, notifyActionItemComment, notifyRevisionRequest, bidRecipients, walkthroughContactInfo, emailForV2Member };

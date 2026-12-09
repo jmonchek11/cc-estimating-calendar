@@ -688,6 +688,30 @@ router.post('/api/v2/action-items/:id/done',  t(async req => {
     if (done && r.was_open) notify.notifyActionItemDone(req.params.id, req.session.userId);
     return r;
   }));
+router.post('/api/v2/action-items/:id/comments', t(async req => {
+    const r = await v2db.addActionItemComment(req.params.id, req.body?.text, req.session.userId);
+    notify.notifyActionItemComment(req.params.id, String(req.body?.text || '').trim(), req.session.userId);
+    return r;
+  }));
+// Revise Bid — request → approval → the same bid goes back to active with the new due date.
+router.get('/api/v2/revision-requests',       async (req, res) => { try { res.json(await v2db.getRevisionRequests(req.query.status || undefined)); } catch (e) { res.status(500).json({ error: e.message }); } });
+router.post('/api/v2/revision-requests',      t(async req => {
+    const r = await v2db.createRevisionRequest(req.body, req.session.userId);
+    notify.notifyRevisionRequest(r.id, 'requested', req.session.userId);
+    return r;
+  },
+  async (req) => ({ action: 'bid.revision_request', summary: `Requested a revision of bid ${await v2db.bidLabel(req.body.bid_id)}`, entity_type: 'bid', entity_id: Number(req.body.bid_id) })));
+router.post('/api/v2/revision-requests/:id/approve', t(async req => {
+    const r = await v2db.decideRevisionRequest(req.params.id, true, req.session.userId);
+    notify.notifyRevisionRequest(r.id, 'approved', req.session.userId);
+    return r;
+  },
+  (req, r) => ({ action: 'bid.revision_approved', summary: 'Approved a bid revision — bid reactivated', entity_type: 'bid', entity_id: r.bid_id })));
+router.post('/api/v2/revision-requests/:id/decline', t(async req => {
+    const r = await v2db.decideRevisionRequest(req.params.id, false, req.session.userId);
+    notify.notifyRevisionRequest(r.id, 'declined', req.session.userId);
+    return r;
+  }));
 router.delete('/api/v2/action-items/:id',     t(req => v2db.deleteActionItem(req.params.id, req.session.userId)));
 // Company-wide Permits view — every job needing a permit, grouped by status.
 router.get('/api/v2/permits',                 async (req, res) => { try { res.json(await v2db.getPermitsOverview()); } catch (e) { res.status(500).json({ error: e.message }); } });

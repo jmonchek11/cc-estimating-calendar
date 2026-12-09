@@ -542,8 +542,24 @@ const ActionItemSchema = new mongoose.Schema({
   series_id:    { type: Number, default: null },
   occurrence:   { type: Number, default: 1 },
   next_id:      { type: Number, default: null },   // the occurrence spawned when this one was completed
+  comments:     { type: [{ _id: false, author_id: Number, text: String, at: { type: String, default: ts } }], default: [] },
   created_at:   { type: String, default: ts },
   updated_at:   { type: String, default: ts },
+}, opts);
+
+// Revise Bid request — someone asks to reprice an already-submitted bid. Approving it
+// reactivates that same bid (new due date, original estimator/PM/salesperson) instead of
+// creating a new opportunity.
+const RevisionRequestSchema = new mongoose.Schema({
+  _id:          Number,
+  bid_id:       { type: Number, required: true },
+  requested_by: { type: Number, default: null },
+  due_date:     { type: String, required: true },     // new due date being requested
+  reason:       { type: String, required: true },     // why it needs repricing
+  status:       { type: String, enum: ['pending', 'approved', 'declined'], default: 'pending' },
+  decided_by:   { type: Number, default: null },
+  decided_at:   { type: String, default: null },
+  created_at:   { type: String, default: ts },
 }, opts);
 
 // Potter fire alarm quote — an estimator asks the in-house FA quoter (a TeamMember flagged
@@ -790,6 +806,7 @@ function getModels() {
     ActionItem:  c.model('ActionItem', ActionItemSchema, 'action_items'),
     Attachment:  c.model('Attachment', AttachmentSchema, 'attachments'),
     FaQuote:     c.model('FaQuote', FaQuoteSchema, 'fa_quotes'),
+    RevisionRequest: c.model('RevisionRequest', RevisionRequestSchema, 'revision_requests'),
     TeamMember:  V1TeamMember,
     Idea:        V1Idea,
     ReleaseNote: c.model('ReleaseNote', ReleaseNoteSchema, 'release_notes'),

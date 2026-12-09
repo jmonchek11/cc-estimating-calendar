@@ -1111,15 +1111,24 @@ async function ensureBidCustomer(bidId, companyId) {
 
 // Find a company by case/punctuation-insensitive name, creating it if new. Lets
 // the UI add a customer that doesn't exist in the system yet (typed in the picker).
-async function resolveCompanyByName(name) {
+// A brand-new company must come with its home-office address (street, city,
+// state, zip) — pass { name, street, city, state, zip }. A plain string still
+// finds an existing company; with opts.requireAddress (customer pickers) it
+// throws if it would have to create one without an address. Imports stay lenient.
+async function resolveCompanyByName(nameOrObj, opts) {
   const M = getModels();
-  const clean = String(name || '').trim();
+  const o = (nameOrObj && typeof nameOrObj === 'object') ? nameOrObj : { name: nameOrObj };
+  const clean = String(o.name || '').trim();
   if (!clean) throw new Error('Company name required');
   const norm = _norm(clean);
   const hit = (await M.Company.find().lean()).find(c => _norm(c.name) === norm);
   if (hit) return hit._id;
+  const addr = {};
+  for (const k of ['street', 'city', 'state', 'zip']) addr[k] = String(o[k] || '').trim();
+  if (opts && opts.requireAddress && (!addr.street || !addr.city || !addr.state || !addr.zip))
+    throw new Error('"' + clean + '" is not in Contacts yet — enter its name and home office address (street, city, state, zip) to add it');
   const id = await nextId('companies');
-  await M.Company.create({ _id: id, name: clean });
+  await M.Company.create({ _id: id, name: clean, ...addr });
   return id;
 }
 
@@ -1127,7 +1136,7 @@ async function resolveCompanyByName(name) {
 async function resolveCompanyIds(company_ids, new_companies) {
   const ids = [];
   for (const cid of (company_ids || [])) { const n = Number(cid); if (n) ids.push(n); }
-  for (const nm of (new_companies || [])) ids.push(await resolveCompanyByName(nm));
+  for (const nm of (new_companies || [])) ids.push(await resolveCompanyByName(nm, { requireAddress: true }));
   return [...new Set(ids)];
 }
 
@@ -3190,6 +3199,7 @@ async function fmtActionItems(items) {
       title: i.title, due_date: i.due_date || null, status: i.status, recur: i.recur || null, occurrence: i.occurrence || 1,
       assignee: tm[i.assigned_to] || null, created_by: tm[i.created_by] || null,
       completed_by: tm[i.completed_by] || null, completed_at: i.completed_at || null, created_at: i.created_at,
+      comments: (i.comments || []).map(c => ({ author: tm[c.author_id] || null, text: c.text, at: c.at })),
     };
   });
 }
@@ -3382,6 +3392,58 @@ async function setActionItemDone(id, done, actorId) {
     }
   }
   return { id: item._id, status: done ? 'done' : 'open', was_open: item.status === 'open', next_id };
+}
+
+// Anyone on the team can comment on an action item (everyone can already read them).
+async function addActionItemComment(id, text, actorId) {
+  const M = getModels();
+  const item = await M.ActionItem.findById(Number(id)).lean();
+  if (!item) throw new Error('Action item not found');
+  const t = String(text || '').trim();
+  if (!t) throw new Error('Write a comment first');
+  if (t.length > 2000) throw new Error('Keep comments under 2000 characters');
+  await M.ActionItem.updateOne({ _id: item._id }, { $push: { comments: { author_id: Number(actorId) || null, text: t, at: ts() } }, $set: { updated_at: ts() } });
+  return { id: item._id };
+}
+
+// ── Revise Bid requests ──────────────────────────────────────────────────────
+async function createRevisionRequest(data, actorId) {
+  const M = getModels();
+  const bid = await loadBid(data.bid_id);
+  if (!['submitted', 'not_awarded'].includes(bid.stage)) throw new Error('Only a bid that has already been submitted can be revised');
+  const reason = String(data.reason || '').trim();
+  if (!data.due_date) throw new Error('Enter the new due date');
+  if (!reason) throw new Error('Enter the reason for repricing');
+  if (await M.RevisionRequest.findOne({ bid_id: bid._id, status: 'pending' }).lean()) throw new Error('A revision is already waiting for approval on this bid');
+  const id = await nextId('revision_requests');
+  await M.RevisionRequest.create({ _id: id, bid_id: bid._id, requested_by: actorId || null, due_date: data.due_date, reason });
+  return { id, bid_id: bid._id };
+}
+async function getRevisionRequests(status) {
+  const M = getModels();
+  const reqs = await M.RevisionRequest.find(status ? { status } : {}).sort({ created_at: -1 }).limit(200).lean();
+  if (!reqs.length) return [];
+  const bids = await M.Bid.find({ _id: { $in: reqs.map(r => r.bid_id) } }).lean();
+  const projects = await M.Project.find({ _id: { $in: bids.map(b => b.project_id) } }).lean();
+  const tm = teamMap(await M.TeamMember.find().lean());
+  const bidBy = {}; bids.forEach(b => bidBy[b._id] = b);
+  const pName = {}; projects.forEach(p => pName[p._id] = p.name);
+  return reqs.map(r => { const b = bidBy[r.bid_id] || {}; return {
+    id: r._id, bid_id: r.bid_id, project_id: b.project_id || null, project: pName[b.project_id] || '—', bid_number: b.bid_number || null,
+    bid_stage: b.stage || null, current_due_date: b.due_date || null, estimate_amount: b.estimate_amount || null,
+    due_date: r.due_date, reason: r.reason, status: r.status, requested_by: tm[r.requested_by] || null,
+    estimator: tm[b.estimator_id] || null, created_at: r.created_at,
+  }; });
+}
+// Approve = reactivate the same bid for a new round (people stay as they were); decline just closes the request.
+async function decideRevisionRequest(id, approve, actorId) {
+  const M = getModels();
+  const r = await M.RevisionRequest.findById(Number(id)).lean();
+  if (!r) throw new Error('Revision request not found');
+  if (r.status !== 'pending') throw new Error('This request was already ' + r.status);
+  if (approve) await reactivateBid(r.bid_id, { due_date: r.due_date }, actorId);
+  await M.RevisionRequest.updateOne({ _id: r._id }, { $set: { status: approve ? 'approved' : 'declined', decided_by: actorId || null, decided_at: ts() } });
+  return { id: r._id, bid_id: r.bid_id, status: approve ? 'approved' : 'declined' };
 }
 
 async function deleteActionItem(id, actorId) {
@@ -3839,6 +3901,8 @@ async function getSearchResults(q) {
     M.BidCustomer.find().lean(),
   ]);
   const pName = {}; projects.forEach(p => pName[p._id] = p.name);
+  // Site address (street/city/state/zip + freeform location) so a bid can be found by address before a job # exists.
+  const pAddr = {}; projects.forEach(p => { pAddr[p._id] = [p.street, p.city, p.state, p.zip, p.location].filter(Boolean).join(', '); });
   const coName = {}; companies.forEach(c => coName[c._id] = c.name);
   const jobById = {}; jobs.forEach(j => jobById[j._id] = j);
   const jobByBid = {}; jobs.forEach(j => { if (j.winning_bid_id) jobByBid[j.winning_bid_id] = j; });
@@ -3847,9 +3911,9 @@ async function getSearchResults(q) {
   const hit = (...fields) => fields.some(f => f && String(f).toLowerCase().includes(needle));
 
   const matchedBids = bids
-    .filter(b => hit(pName[b.project_id], b.bid_number, jobByBid[b._id]?.job_number, ...(custByBid[b._id] || [])))
+    .filter(b => hit(pName[b.project_id], pAddr[b.project_id], b.bid_number, jobByBid[b._id]?.job_number, ...(custByBid[b._id] || [])))
     .map(b => ({
-      id: b._id, project_id: b.project_id, project: pName[b.project_id] || '—',
+      id: b._id, project_id: b.project_id, project: pName[b.project_id] || '—', address: pAddr[b.project_id] || null,
       bid_number: b.bid_number, stage: b.stage,
       // Not every bid has a Job yet (only once awarded) — null until then,
       // same as everywhere else a job # shows up before/after award.
@@ -3865,7 +3929,7 @@ async function getSearchResults(q) {
 
   const matchedCos = cos
     .filter(c => !c.superseded)
-    .filter(c => { const j = jobById[c.job_id]; return hit(c.co_number, c.name, j?.job_number, j ? pName[j.project_id] : null); })
+    .filter(c => { const j = jobById[c.job_id]; return hit(c.co_number, c.name, j?.job_number, j ? pName[j.project_id] : null, j ? pAddr[j.project_id] : null); })
     .map(c => {
       const job = jobById[c.job_id];
       return {
@@ -3884,7 +3948,7 @@ async function getSearchResults(q) {
   // to the job rather than one specific CO on it). Every Job matches, not
   // just legacy ones — job_number is the thing people actually search by.
   const matchedJobs = jobs
-    .filter(j => hit(j.job_number, pName[j.project_id]))
+    .filter(j => hit(j.job_number, pName[j.project_id], pAddr[j.project_id]))
     .map(j => ({
       id: j._id, job_number: j.job_number, project: pName[j.project_id] || '—', project_id: j.project_id,
       pm: tm[j.pm_id] || null,
@@ -5707,7 +5771,7 @@ module.exports = {
   getCompanyCommunications, getContactCommunications, getAllCommunications,
   addBidCustomerContact, removeBidCustomerContact, setBidCustomerPortalUrl,
   awardSubmission, notAwardSubmission, revertAward, revertNotAwarded, closeBid, approveToBid, unapproveToBid, logFollowupV2, updateFollowup,
-  createLegacyJob, updateJob, updateJobPermits, setJobTurnover, requestFaQuote, getFaQuoteDetail, enterFaQuote, cancelFaQuote, loadFaQuote, previewRfcPdf, getAttachment, getTurnovers, getActionItems, createActionItem, updateActionItem, setActionItemDone, deleteActionItem, fmtActionItems, getPermitsOverview, createPermit, updatePermit, addPermitUpdate, loadJob, permitAction, getStalePermits, markPermitsNudged, deletePermit, permitJobNumber,
+  createLegacyJob, updateJob, updateJobPermits, setJobTurnover, requestFaQuote, getFaQuoteDetail, enterFaQuote, cancelFaQuote, loadFaQuote, previewRfcPdf, getAttachment, getTurnovers, getActionItems, createActionItem, updateActionItem, setActionItemDone, addActionItemComment, createRevisionRequest, getRevisionRequests, decideRevisionRequest, deleteActionItem, fmtActionItems, getPermitsOverview, createPermit, updatePermit, addPermitUpdate, loadJob, permitAction, getStalePermits, markPermitsNudged, deletePermit, permitJobNumber,
   createChangeOrder, submitCO, approveCO, notApproveCO, voidCO, reopenCO, reviseCO,
   createCoRequest, approveCoRequest, unapproveCoRequest, startCoRequest,
   _norm, resolveCompanyByName, ensureBidCustomer, teamMap,
