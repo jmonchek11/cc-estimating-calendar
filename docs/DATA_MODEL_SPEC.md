@@ -678,3 +678,9 @@ An estimator asks the in-house FA quoter (TeamMember flagged `fa_quoter`, set in
 ## Company sales reps (2026-12-09)
 
 - `Company.salesperson_ids: [Number]` — our sales rep(s) for a company (FK → TeamMember, role `sales`; several allowed, e.g. "Ray/Jim"). Imported once from `Project Management - Sales/04_Resources/Salesperson Assignments.xlsx` (115 matched companies; unmatched sheet rows were skipped, not created). Edited via `PATCH /api/v2/companies/:id/salespeople` (Contacts page → pick a company → Sales rep → Edit). Included in `/meta` companies. The Submit Bid form pre-fills Salesperson from the first customer that has a rep when the bid has none.
+
+## Salesperson dropdowns follow the customer (2026-12-15)
+
+- `Company.salesperson_ids[0]` is the company's **primary** salesperson (edited via Contacts or the company profile: a Primary select plus optional others).
+- Every Salesperson dropdown (Start Bid, Edit Bid, Edit Opportunity, Approve to Bid, Submit, Add Submission, Edit Submission) lists the bid's customers' reps first, marked ★ "customer's rep", then all other salespeople. When the bid has no salesperson, Start Bid / Approve to Bid / Submit pre-select the first customer's primary rep. On a new bid, picking customers re-points the dropdown live (a manual pick is kept). Frontend only — no API change.
+- The company profile shows "Sales rep" (primary marked) with an Edit link.
