@@ -26,7 +26,7 @@ const COMPANY_TYPE_OPTIONS = ['Owner', 'General Contractor', 'Mechanical Contrac
 const VENDOR_CATEGORIES = [
   'Low Voltage', 'Excavation', 'Fire Alarm', 'Gear Reps', 'Gear Vendors', 'VFDs',
   'Generators/ATS', 'Heat Trace', 'Lighting Reps', 'Lighting Vendors', 'Commodities',
-  'Nurse Call', 'Rigging', 'Crane Rentals', 'Utility', 'Vaults',
+  'Nurse Call', 'Rigging', 'Crane Rentals', 'Utility', 'Vaults', 'Storage',
 ];
 
 async function nextId(name) {
@@ -426,6 +426,7 @@ async function getProjectDetail(projectId) {
   const fmtCo = (co) => ({
     id: co._id,
     source_pdf: co.source_pdf_id ? (srcPdf[co.source_pdf_id] || null) : null,
+    attachments: (co.attachment_ids || []).map(id => srcPdf[id]).filter(Boolean),
     co_number: co.co_number,
     name: co.name,
     stage: co.stage,
@@ -1172,14 +1173,18 @@ async function attachCustomersAndContacts(bidId, { company_ids, new_companies, c
       if (!companyIds.includes(companyId) || !names?.length) continue;
       const bc = await M.BidCustomer.findOne({ bid_id: bidId, company_id: companyId }).lean();
       if (!bc) continue;
-      for (const rawName of names) {
-        const name = String(rawName || '').trim();
+      for (const raw of names) {
+        // A bare name, or { name, title, phone, email } from the new-contact popup.
+        const o = (raw && typeof raw === 'object') ? raw : { name: raw };
+        const name = String(o.name || '').trim();
         if (!name) continue;
+        const clean = v => (v == null || String(v).trim() === '') ? null : String(v).trim().slice(0, 200);
         const [first, ...rest] = name.split(/\s+/);
         const contactId = await nextId('contacts');
-        await M.Contact.create({ _id: contactId, company_id: companyId, first_name: first || null, last_name: rest.join(' ') || null, active: 1 });
+        await M.Contact.create({ _id: contactId, company_id: companyId, first_name: first || null, last_name: rest.join(' ') || null,
+          title: clean(o.title), phone: clean(o.phone), email: clean(o.email), active: 1 });
         await M.BidCustomer.updateOne({ _id: bc._id }, { $addToSet: { contact_ids: contactId } });
-        newContacts.push({ id: contactId, name, company_id: companyId });
+        newContacts.push({ id: contactId, name, company_id: companyId, complete: !!(clean(o.title) && (clean(o.phone) || clean(o.email))) });
       }
     }
   }
@@ -3642,15 +3647,44 @@ async function savePdfAttachment(filename, base64, actorId) {
   await M.Attachment.create({ _id: id, filename: String(filename || 'rfc.pdf').slice(0, 150), content_type: 'application/pdf', size: buf.length, data: buf, created_by: actorId || null });
   return id;
 }
+// Any supporting file on a change order: marked-up drawings, sketches, scopes,
+// material lists, emails. Stored in Mongo like the RFC PDF (10 MB each).
+const CO_ATTACH_TYPES = /\.(pdf|png|jpe?g|gif|webp|heic|tiff?|docx?|xlsx?|xlsm|csv|txt|msg|eml|dwg|dxf|zip)$/i;
+async function addCoAttachment(coId, { filename, content_type, base64 }, actorId) {
+  const M = getModels();
+  const co = await M.ChangeOrder.findById(Number(coId)).lean();
+  if (!co) throw new Error('Change order not found');
+  const name = String(filename || '').trim().slice(0, 150);
+  if (!name || !CO_ATTACH_TYPES.test(name)) throw new Error('That file type is not allowed. Use PDF, images, Word, Excel, Outlook email (.msg/.eml), text, CAD or zip.');
+  const buf = Buffer.from(String(base64 || ''), 'base64');
+  if (!buf.length) throw new Error('The file is empty');
+  if (buf.length > 10 * 1024 * 1024) throw new Error(`${name} is over 10 MB`);
+  if ((co.attachment_ids || []).length >= 25) throw new Error('A change order can hold at most 25 attachments');
+  const id = await nextId('attachments');
+  await M.Attachment.create({ _id: id, filename: name, content_type: String(content_type || 'application/octet-stream').slice(0, 100), size: buf.length, data: buf, created_by: actorId || null });
+  await M.ChangeOrder.updateOne({ _id: co._id }, { $push: { attachment_ids: id } });
+  return { id, filename: name };
+}
+async function removeCoAttachment(coId, attachmentId, actorId, isAdmin) {
+  const M = getModels();
+  const aid = Number(attachmentId);
+  const co = await M.ChangeOrder.findById(Number(coId)).lean();
+  if (!co || !(co.attachment_ids || []).includes(aid)) throw new Error('Attachment not found on this change order');
+  const a = await M.Attachment.findById(aid).select('created_by').lean();
+  if (!isAdmin && a?.created_by !== actorId) throw new Error('Only the person who added it or an admin can remove it');
+  await M.ChangeOrder.updateOne({ _id: co._id }, { $pull: { attachment_ids: aid } });
+  await M.Attachment.deleteOne({ _id: aid });
+  return { ok: true };
+}
 async function getAttachment(id) {
   return getModels().Attachment.findById(Number(id)).lean();
 }
 // { co id -> {id, filename} } for the CO rows that came from a PDF
 async function sourcePdfMap(cos) {
-  const ids = [...new Set(cos.map(c => c.source_pdf_id).filter(Boolean))];
+  const ids = [...new Set(cos.flatMap(c => [c.source_pdf_id, ...(c.attachment_ids || [])]).filter(Boolean))];
   if (!ids.length) return {};
-  const rows = await getModels().Attachment.find({ _id: { $in: ids } }).select('_id filename').lean();
-  const by = {}; rows.forEach(a => by[a._id] = { id: a._id, filename: a.filename });
+  const rows = await getModels().Attachment.find({ _id: { $in: ids } }).select('_id filename content_type size created_by created_at').lean();
+  const by = {}; rows.forEach(a => by[a._id] = { id: a._id, filename: a.filename, content_type: a.content_type, size: a.size, created_by: a.created_by, created_at: a.created_at });
   return by;
 }
 
@@ -4092,6 +4126,7 @@ async function getBidList(stage) {
           size_bucket: null, type_of_work: null, drawing_stage: null,
           co_number: c.co_number, name: c.name, stage: c.stage, notes: c.notes,
           source_pdf: c.source_pdf_id ? (srcPdfList[c.source_pdf_id] || null) : null,
+          attachments: (c.attachment_ids || []).map(id => srcPdfList[id]).filter(Boolean),
           job_number: job?.job_number || null,
           estimator: tm[c.estimator_id] || null, salesperson: null, apm: null, pm: job?.pm_id ? (tm[job.pm_id] || null) : null,
           customers: [], sub_estimators: [], walkthroughs: [],
@@ -5811,7 +5846,7 @@ module.exports = {
   getCompanyCommunications, getContactCommunications, getAllCommunications,
   addBidCustomerContact, removeBidCustomerContact, setBidCustomerPortalUrl,
   awardSubmission, notAwardSubmission, revertAward, revertNotAwarded, closeBid, approveToBid, unapproveToBid, logFollowupV2, updateFollowup,
-  createLegacyJob, updateJob, updateJobPermits, setJobTurnover, requestFaQuote, getFaQuoteDetail, enterFaQuote, cancelFaQuote, loadFaQuote, previewRfcPdf, getAttachment, getTurnovers, getActionItems, createActionItem, updateActionItem, setActionItemDone, addActionItemComment, setCompanySalespeople, getCustomerAssignments, createRevisionRequest, getRevisionRequests, decideRevisionRequest, deleteActionItem, fmtActionItems, getPermitsOverview, createPermit, updatePermit, addPermitUpdate, loadJob, permitAction, getStalePermits, markPermitsNudged, deletePermit, permitJobNumber,
+  createLegacyJob, updateJob, updateJobPermits, setJobTurnover, requestFaQuote, getFaQuoteDetail, enterFaQuote, cancelFaQuote, loadFaQuote, previewRfcPdf, getAttachment, addCoAttachment, removeCoAttachment, getTurnovers, getActionItems, createActionItem, updateActionItem, setActionItemDone, addActionItemComment, setCompanySalespeople, getCustomerAssignments, createRevisionRequest, getRevisionRequests, decideRevisionRequest, deleteActionItem, fmtActionItems, getPermitsOverview, createPermit, updatePermit, addPermitUpdate, loadJob, permitAction, getStalePermits, markPermitsNudged, deletePermit, permitJobNumber,
   createChangeOrder, submitCO, approveCO, notApproveCO, voidCO, reopenCO, reviseCO,
   createCoRequest, approveCoRequest, unapproveCoRequest, startCoRequest,
   _norm, resolveCompanyByName, ensureBidCustomer, teamMap,

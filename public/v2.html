@@ -652,14 +652,31 @@ function daysBetween(dateStr, fromStr) {
   const b = new Date(fromStr + 'T12:00:00Z');
   return Math.round((a - b) / 86400000);
 }
+// Working days (Mon–Fri, skipping company holidays) from `fromStr` to `dateStr`:
+// today doesn't count, the due date does. Negative when the date has passed.
+function workingDaysBetween(dateStr, fromStr) {
+  const sign = dateStr >= fromStr ? 1 : -1;
+  const [lo, hi] = sign > 0 ? [fromStr, dateStr] : [dateStr, fromStr];
+  const hol = META?.holidays || {};
+  const d = new Date(lo + 'T12:00:00Z'), end = new Date(hi + 'T12:00:00Z');
+  let n = 0;
+  while (d < end) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const ds = d.toISOString().slice(0, 10), wd = d.getUTCDay();
+    if (wd !== 0 && wd !== 6 && !hol[ds]) n++;
+  }
+  return sign * n;
+}
+// "Days left" counts working days only (Connor, 12/14) — weekends and holidays don't count.
 function daysUntilLabel(dateStr) {
   if (!dateStr) return '';
-  const n = daysBetween(dateStr, today);
-  if (n === 0) return 'Due today';
-  if (n === 1) return '1 day left';
-  if (n > 1) return `${n} days left`;
-  if (n === -1) return '1 day overdue';
-  return `${-n} days overdue`;
+  if (dateStr === today) return 'Due today';
+  const n = workingDaysBetween(dateStr, today);
+  if (n === 0) return dateStr > today ? 'Due next working day' : 'Due today';
+  if (n === 1) return '1 working day left';
+  if (n > 1) return `${n} working days left`;
+  if (n === -1) return '1 working day overdue';
+  return `${-n} working days overdue`;
 }
 // Activity log `ts` is stored as a naive "YYYY-MM-DD HH:MM:SS" UTC string (no
 // offset marker) — must be explicitly parsed as UTC, then rendered in the
@@ -1241,8 +1258,8 @@ async function renderSettings() {
     <div class="card" style="margin-bottom:14px">
       <div style="padding:12px 16px;border-bottom:1px solid var(--border);font-weight:700;font-size:14px">🔧 CO Queue Notification</div>
       <div style="padding:14px 16px">
-        <div class="v2-field"><label>Email to notify when a Change Order is approved into the Queue</label>
-          <input id="set-co-queue-email" type="text" placeholder="e.g. tbray@libertyintegrated.com" value="${esc(settings.co_queue_notify_email || '')}" ${isAdmin ? '' : 'disabled'} style="max-width:320px"></div>
+        <div class="v2-field"><label>Email(s) to notify when a Change Order is approved into the Queue — separate several with commas</label>
+          <input id="set-co-queue-email" type="text" placeholder="e.g. tbray@libertyintegrated.com, kcourduff@libertyintegrated.com" value="${esc(settings.co_queue_notify_email || '')}" ${isAdmin ? '' : 'disabled'} style="max-width:520px"></div>
         ${isAdmin ? `<button class="v2-btn blue" onclick="actSaveCoQueueEmail()">Save</button>` : ''}
       </div>
     </div>
@@ -3592,6 +3609,62 @@ function coNode(co) {
     </div>`;
 }
 
+// ── CO attachments (Connor, 12/10): drawings, sketches, scopes, material lists, emails.
+const CO_ATTACH_ACCEPT = '.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic,.tif,.tiff,.doc,.docx,.xls,.xlsx,.xlsm,.csv,.txt,.msg,.eml,.dwg,.dxf,.zip';
+function fileSizeLabel(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+function coAttachmentsHtml(co) {
+  const list = co.attachments || [];
+  if (co.superseded && !list.length) return '';
+  const canRemove = a => CURRENT_USER?.is_admin || (a.created_by && a.created_by === CURRENT_USER?.id);
+  return `<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+    <span style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em">Attachments</span>
+    ${list.map(a => `<span class="ai-chip" style="display:inline-flex;gap:6px;align-items:center"><a href="/api/v2/attachments/${a.id}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none" title="${esc(a.filename)}">📎 ${esc(a.filename.length > 40 ? a.filename.slice(0, 37) + '…' : a.filename)}</a><span style="color:var(--text-muted);font-size:11px">${fileSizeLabel(a.size || 0)}</span>${canRemove(a) ? `<a href="#" title="Remove" onclick="event.preventDefault();actRemoveCoAttachment(${co.id},${a.id},'${escJs(a.filename)}')" style="color:#dc2626;text-decoration:none">×</a>` : ''}</span>`).join('')}
+    ${co.superseded ? '' : `<label class="ai-chip" style="cursor:pointer">+ Add files<input type="file" multiple accept="${CO_ATTACH_ACCEPT}" style="display:none" onchange="actAddCoAttachments(${co.id}, this.files, this)"></label>`}
+  </div>`;
+}
+function readFileBase64(file) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(new Error('Could not open ' + file.name)); r.readAsDataURL(file); });
+}
+// Uploads one file at a time (each up to 10 MB). Returns the names that failed.
+async function uploadCoFiles(coId, files) {
+  const failed = [];
+  for (const file of [...(files || [])]) {
+    try {
+      if (file.size > 10 * 1024 * 1024) throw new Error('over 10 MB');
+      await api('POST', `/api/v2/change-orders/${coId}/attachments`, { filename: file.name, content_type: file.type, base64: await readFileBase64(file) });
+    } catch (e) { failed.push(`${file.name} (${e.message})`); }
+  }
+  return failed;
+}
+async function actAddCoAttachments(coId, files, input) {
+  if (!files?.length) return;
+  const label = input?.parentElement; if (label) label.firstChild.textContent = 'Uploading…';
+  const failed = await uploadCoFiles(coId, files);
+  if (failed.length) alert('These files were not attached:\n' + failed.join('\n'));
+  await refresh();
+}
+async function actRemoveCoAttachment(coId, attId, name) {
+  if (!confirm(`Remove ${name} from this change order?`)) return;
+  try { await api('DELETE', `/api/v2/change-orders/${coId}/attachments/${attId}`); await refresh(); }
+  catch (e) { alert('Failed: ' + e.message); }
+}
+// File picker shown on the create forms; files upload right after the CO is created.
+const coFilesField = () => ({ id: 'co_files', type: 'custom' });
+function mountCoFilesField() {
+  const el = document.getElementById('custom-co_files'); if (!el) return;
+  el.innerHTML = `<div class="v2-field"><label>Attachments (optional)</label>
+    <input type="file" id="co-files-input" multiple accept="${CO_ATTACH_ACCEPT}">
+    <div style="font-size:11.5px;color:var(--text-muted);margin-top:3px">Marked-up drawings, sketches, scopes of work, material lists, emails — up to 10 MB each.</div></div>`;
+}
+async function afterCoCreated(r) {
+  const files = document.getElementById('co-files-input')?.files;
+  if (r?.co_id && files?.length) {
+    const failed = await uploadCoFiles(r.co_id, files);
+    if (failed.length) alert('The change order was created, but these files were not attached:\n' + failed.join('\n') + '\n\nYou can add them from the change order.');
+  }
+  return r;
+}
+
 // Data-cleanup corrections need to reach approved COs too — pricing/scope
 // entered wrong doesn't stop being wrong just because the CO got approved.
 const CO_EDITABLE_STAGES = ['active_co', 'submitted_co', 'approved'];
@@ -3629,7 +3702,7 @@ function coActions(co) {
     ? `<button class="v2-btn outline" onclick="actEditCO(${co.id})">✏️ Edit</button>` : '';
   const pdfLink = co.source_pdf ? `<a href="/api/v2/attachments/${co.source_pdf.id}" target="_blank" rel="noopener" class="ai-chip">📎 PM's PDF</a>` : '';
   const all = [workflow, adminBtn, pdfLink].filter(Boolean).join('');
-  return all ? `<div class="v2-actions">${all}</div>` : '';
+  return (all ? `<div class="v2-actions">${all}</div>` : '') + coAttachmentsHtml(co);
 }
 
 const SUB_TYPE = { initial: 'initial', best_and_final: 'best & final', scope_add: 'scope add', scope_remove: 'scope remove', revised: 'revised' };
@@ -3726,8 +3799,9 @@ function comboRenderMenu(fid) {
   let html = warn + opts.map(o => `<div class="v2-combo-opt" onmousedown="event.preventDefault();comboPick('${fid}',${o.value})">${esc(o.label)}</div>`).join('');
   const exact = f.options.some(o => o.label.toLowerCase() === q);
   const alreadyNew = (COMBO_STATE[fid] || []).some(s => !s.id && s.name.toLowerCase() === q);
+  // "Create new" goes first so nobody has to scroll past the matches to find it (Connor, 12/10).
   if (q && !exact && !alreadyNew && f.allowNew !== false)
-    html += `<div class="v2-combo-opt v2-combo-new" onmousedown="event.preventDefault();comboAddNew('${fid}')">➕ Create new ${noun} "${esc(raw)}"</div>`;
+    html = `<div class="v2-combo-opt v2-combo-new" onmousedown="event.preventDefault();comboAddNew('${fid}')">➕ Create new ${noun} "${esc(raw)}"</div>` + html;
   const emptyMsg = (isProject && f.allowNew === false) ? (raw ? `No ${noun}s match — try fewer or different words` : `Start typing to find a ${noun}`) : isProject ? `No similar ${noun}s found — keep typing to create a new one`
     : f.allowNew === false ? 'No matches' : `No matches — keep typing to add a new ${noun}`;
   menu.innerHTML = html || `<div class="v2-combo-empty">${emptyMsg}</div>`;
@@ -3782,16 +3856,48 @@ function askCompanyAddress(name) {
     ov.querySelector('#ca-street').focus();
   });
 }
+// New person typed into a Contact(s) box — ask for their position, phone and email
+// up front (Jess, 12/14), instead of creating a name-only contact.
+function askContactDetails(name, companyName) {
+  return new Promise(resolve => {
+    const ov = document.createElement('div');
+    ov.className = 'v2-overlay'; ov.style.zIndex = 10050;
+    const fld = (id, label, ph, type = 'text', req = false) => `<div class="v2-field"><label>${label}${req ? ' <span class="req">*</span>' : ''}</label><input id="nc-${id}" type="${type}" placeholder="${ph}"${type === 'tel' ? ' oninput="formatPhoneField(this)"' : ''}></div>`;
+    ov.innerHTML = `<div class="v2-modal" style="max-width:440px"><div class="v2-modal-hd">New contact${companyName ? ' at ' + esc(companyName) : ''}</div><div class="v2-modal-bd">
+      <div class="v2-field"><label>Name <span class="req">*</span></label><input id="nc-name" type="text" value="${esc(name)}"></div>
+      ${fld('title', 'Position', 'e.g. Project Manager, Purchasing…', 'text', true)}
+      ${fld('phone', 'Phone', '215-555-0100', 'tel')}
+      ${fld('email', 'Email', 'name@company.com', 'email')}
+      <div style="font-size:11.5px;color:var(--text-muted)">Enter a phone number, an email, or both.</div>
+      <div id="nc-err" style="color:#dc2626;font-size:12px;min-height:16px"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="v2-btn outline" id="nc-cancel">Cancel</button><button type="button" class="v2-btn blue" id="nc-ok">Add contact</button></div></div></div>`;
+    document.body.appendChild(ov);
+    const g = id => ov.querySelector('#nc-' + id).value.trim();
+    ov.querySelector('#nc-cancel').onclick = () => { ov.remove(); resolve(null); };
+    ov.querySelector('#nc-ok').onclick = () => {
+      const c = { name: g('name'), title: g('title'), phone: g('phone'), email: g('email') };
+      const err = !c.name ? 'Enter a name.' : !c.title ? 'Enter their position.' : (!c.phone && !c.email) ? 'Enter a phone number or an email.'
+        : (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) ? 'That email address doesn\'t look right.' : '';
+      if (err) { ov.querySelector('#nc-err').textContent = err; return; }
+      ov.remove(); resolve(c);
+    };
+    ov.querySelector('#nc-title').focus();
+  });
+}
 async function comboAddNew(fid) {
   const f = COMBO_FIELDS[fid], input = document.getElementById('vf-' + fid); let name = input.value.trim(); if (!name) return;
-  let addr = null;
-  if (f.type === 'company' || f.noun === 'company') {
+  let addr = null, details = null;
+  if (f.noun === 'contact') {
+    details = await askContactDetails(name, f.companyName);
+    if (!details) return;
+    name = details.name;
+  } else if (f.type === 'company' || f.noun === 'company') {
     addr = await askCompanyAddress(name);
     if (!addr) return;
     name = addr.name;
   }
   if (!f.multi) COMBO_STATE[fid] = [];
-  COMBO_STATE[fid].push({ id: null, name, addr });
+  COMBO_STATE[fid].push({ id: null, name, addr, details });
   input.value = '';
   const menu = document.getElementById('cc-' + fid + '-menu'); if (menu) menu.style.display = 'none';
   comboRenderChips(fid); input.focus();
@@ -4205,7 +4311,7 @@ function renderOppContactPickers(contactsByCompany) {
   const rows = existing.map(s => {
     const fid = 'opp_contact_' + s.id;
     const contacts = contactsByCompany[s.id] || [];
-    COMBO_FIELDS[fid] = { id: fid, type: 'company', noun: 'contact', multi: true, allowNew: true,
+    COMBO_FIELDS[fid] = { id: fid, type: 'company', noun: 'contact', companyName: s.name, multi: true, allowNew: true,
       options: contacts.map(c => ({ value: c.id, label: c.full_name + (c.title ? ` (${c.title})` : '') })) };
     if (!COMBO_STATE[fid]) COMBO_STATE[fid] = [];
     return `<div style="margin-bottom:10px">
@@ -4277,7 +4383,7 @@ async function actNewOpportunity() {
     existingCompanies.forEach(s => {
       const picks = COMBO_STATE['opp_contact_' + s.id] || [];
       const existingIds = picks.filter(p => p.id).map(p => p.id);
-      const newNames = picks.filter(p => !p.id).map(p => p.name);
+      const newNames = picks.filter(p => !p.id).map(p => p.details || p.name);
       if (existingIds.length) contact_ids_by_company[s.id] = existingIds;
       if (newNames.length) new_contacts_by_company[s.id] = newNames;
     });
@@ -4295,6 +4401,8 @@ async function actNewOpportunity() {
   renderOppContactPickers(contactsByCompany);
 }
 function openNewContactFollowup(contacts) {
+  contacts = (contacts || []).filter(c => !c.complete);
+  if (!contacts.length) return;
   document.getElementById('v2-form-overlay')?.remove();
   const ov = document.createElement('div');
   ov.className = 'v2-overlay'; ov.id = 'v2-form-overlay';
@@ -4369,7 +4477,7 @@ async function actNewLead() {
     selected.filter(s => s.id).forEach(s => {
       const picks = COMBO_STATE['opp_contact_' + s.id] || [];
       const existingIds = picks.filter(p => p.id).map(p => p.id);
-      const newNames = picks.filter(p => !p.id).map(p => p.name);
+      const newNames = picks.filter(p => !p.id).map(p => p.details || p.name);
       if (existingIds.length) contact_ids_by_company[s.id] = existingIds;
       if (newNames.length) new_contacts_by_company[s.id] = newNames;
     });
@@ -4431,7 +4539,7 @@ async function actPromoteLead(bidId) {
     existingCompanies.forEach(s => {
       const picks = COMBO_STATE['opp_contact_' + s.id] || [];
       const existingIds = picks.filter(p => p.id).map(p => p.id);
-      const newNames = picks.filter(p => !p.id).map(p => p.name);
+      const newNames = picks.filter(p => !p.id).map(p => p.details || p.name);
       if (existingIds.length) contact_ids_by_company[s.id] = existingIds;
       if (newNames.length) new_contacts_by_company[s.id] = newNames;
     });
@@ -5627,11 +5735,14 @@ async function onRfcPdfChosen(file) {
     { id: 'name', label: 'Description of Work', type: 'text', required: true, value: s.name, maxLength: 200 },
     { id: 'due_date', label: 'Due Date', type: 'date', required: true, value: s.due_date },
     { id: 'notes', label: 'Notes', type: 'textarea', value: s.notes, placeholder: 'Any context the PM setting this up should know…' },
+    coFilesField(),
   ], async data => {
     if (!PERMIT_JOB_PICK) throw new Error('Pick the job this change order is for');
-    await api('POST', '/api/v2/co-requests', { ...data, job_id: PERMIT_JOB_PICK, pdf_base64: RFC_PDF.base64, pdf_filename: RFC_PDF.filename });
+    const r = await api('POST', '/api/v2/co-requests', { ...data, job_id: PERMIT_JOB_PICK, pdf_base64: RFC_PDF.base64, pdf_filename: RFC_PDF.filename });
     RFC_PDF = null;
+    return afterCoCreated(r);
   }, 'Create Request', 'blue');
+  mountCoFilesField();
   const info = document.getElementById('custom-pdf_info');
   if (info) info.innerHTML = `<div style="font-size:12.5px;line-height:1.5;padding:10px 12px;border-radius:8px;background:${gotSome && pv.has_text ? '#f0fdf4;border:1px solid #bbf7d0' : '#fffbeb;border:1px solid #fde68a'}">
     <div><strong>📎 ${esc(file.name)}</strong> — ${esc(readNote)}</div>
@@ -5700,7 +5811,9 @@ function ncoreqPickJob(jobId) {
     { id: 'name', label: 'Description of Work', type: 'text', required: true },
     { id: 'due_date', label: 'Due Date', type: 'date', required: true },
     { id: 'notes', label: 'Notes', type: 'textarea', placeholder: 'Any context the PM setting this up should know…' },
-  ], data => api('POST', '/api/v2/co-requests', { ...data, job_id: jobId }), 'Request Change Order', 'blue');
+    coFilesField(),
+  ], data => api('POST', '/api/v2/co-requests', { ...data, job_id: jobId }).then(afterCoCreated), 'Request Change Order', 'blue');
+  mountCoFilesField();
 }
 function actApproveCoRequest(id) {
   const co = findCO(id) || {};
@@ -5731,7 +5844,9 @@ function actAddCO(jobId) {
     { id: 'due_date', label: 'Due Date', type: 'date', required: true },
     { id: 'start_date', label: 'Start Date', type: 'date', required: true, value: today },
     { id: 'estimator_id', label: 'Estimator', type: 'select', emptyLabel: 'TBD', options: teamOpts(['estimator', 'sales']) },
-  ], data => api('POST', `/api/v2/jobs/${jobId}/change-orders`, data), 'Create CO');
+    coFilesField(),
+  ], data => api('POST', `/api/v2/jobs/${jobId}/change-orders`, data).then(afterCoCreated), 'Create CO');
+  mountCoFilesField();
 }
 
 function actSubmitCO(coId) {

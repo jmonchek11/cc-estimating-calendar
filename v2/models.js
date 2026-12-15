@@ -269,6 +269,7 @@ const AttachmentSchema = new mongoose.Schema({
 const ChangeOrderSchema = new mongoose.Schema({
   _id:            Number,
   source_pdf_id:  { type: Number, default: null },               // FK → Attachment — the PM's RFC PDF this request was created from
+  attachment_ids: { type: [Number], default: [] },               // FK → Attachment — supporting files (drawings, sketches, scopes, material lists, emails)
   job_id:         { type: Number, required: true },              // FK → Job — a CO cannot exist without a Job
   co_number:      { type: String, required: true },              // RFC-001 / COR-12 / CO-7
   name:           { type: String, required: true },              // description of the work

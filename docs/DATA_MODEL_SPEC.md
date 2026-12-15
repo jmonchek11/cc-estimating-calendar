@@ -689,3 +689,12 @@ An estimator asks the in-house FA quoter (TeamMember flagged `fa_quoter`, set in
 
 - `GET /api/v2/customer-assignments` — every Company with `salesperson_ids`, plus bid activity from its BidCustomer rows (non-superseded bids): `total`, `open` (lead/opportunity/active_bid/submitted), `won` (awarded with this company as `awarded_company_id`), `last_date` (latest date_invited, else due date, else created).
 - Page `#my-customers` (nav: My Customers): pick a salesperson (defaults to you if you have assignments) to see your customers with Primary/Secondary role, who you share them with, and open/won/total bids. Click a row for the company profile.
+
+## Idea batch (2026-12-15)
+
+- **New contact details:** typing a new person into an opportunity's Contact(s) box opens a "New contact" popup (name, position required; phone or email required). `new_contacts_by_company` values may now be `{name, title, phone, email}` objects as well as bare names; the follow-up "Add Contact Details" dialog only shows contacts still missing details (`complete: false`). Fixes the Dec 9 regression where the company-address popup appeared for contacts.
+- **Days left:** the "N days left" label counts working days (Mon–Fri, skipping `META.holidays`); today does not count, the due date does.
+- **CO queue email:** `co_queue_notify_email` takes several comma-separated addresses.
+- **Vendor categories:** added `Storage` (seaboxes, trailers).
+- **CO attachments:** `ChangeOrder.attachment_ids: [Number]` → Attachment. `POST /api/v2/change-orders/:id/attachments {filename, content_type, base64}` (10 MB each, max 25, allowed: pdf, images, Word, Excel, csv, txt, msg/eml, dwg/dxf, zip); `DELETE /api/v2/change-orders/:id/attachments/:aid` (uploader or admin). CO rows carry `attachments: [{id, filename, content_type, size, created_by, created_at}]`. `GET /api/v2/attachments/:id` serves only PDFs and png/jpg/gif/webp inline; everything else downloads as octet-stream with nosniff. The three CO create forms have an optional file picker; files upload right after the CO is created.
+- **Combo dropdowns:** "➕ Create new …" is the first option, above the matches.

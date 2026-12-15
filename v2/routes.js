@@ -761,13 +761,23 @@ router.get('/api/v2/attachments/:id', async (req, res) => {
   try {
     const a = await v2db.getAttachment(req.params.id);
     if (!a) return res.status(404).json({ error: 'Not found' });
-    res.setHeader('Content-Type', a.content_type || 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${String(a.filename).replace(/[^\w.\- ]/g, '_')}"`);
+    const ct = String(a.content_type || 'application/pdf').toLowerCase();
+    const inline = ct === 'application/pdf' || /^image\/(png|jpe?g|gif|webp)$/.test(ct);
+    res.setHeader('Content-Type', inline ? ct : 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${String(a.filename).replace(/[^\w.\- ]/g, '_')}"`);
     res.send(a.data);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 router.post('/api/v2/co-requests', t(req => v2db.createCoRequest({ ...req.body, created_by: req.session.userId }, req.session.userId),
   async (req, r) => ({ action: 'co.create_request', summary: `Requested CO ${await v2db.coLabel(r.co_id)}`, entity_type: 'change_order', entity_id: r.co_id })));
+router.post('/api/v2/change-orders/:id/attachments', t(req => v2db.addCoAttachment(req.params.id, req.body || {}, req.session.userId),
+  async (req, r) => ({ action: 'co.attachment_add', summary: `Attached ${r.filename} to CO ${await v2db.coLabel(req.params.id)}`, entity_type: 'change_order', entity_id: Number(req.params.id) })));
+router.delete('/api/v2/change-orders/:id/attachments/:aid', t(async req => {
+    const actor = await actorOf(req);
+    return v2db.removeCoAttachment(req.params.id, req.params.aid, req.session.userId, !!actor?.is_admin);
+  },
+  async (req) => ({ action: 'co.attachment_remove', summary: `Removed an attachment from CO ${await v2db.coLabel(req.params.id)}`, entity_type: 'change_order', entity_id: Number(req.params.id) })));
 router.post('/api/v2/change-orders/:id/approve-request', t(async req => {
     const actor = await actorOf(req);
     const r = await v2db.approveCoRequest(req.params.id, req.session.userId, { estimator_id: req.body?.estimator_id, pm_id: req.body?.pm_id });
