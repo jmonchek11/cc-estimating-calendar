@@ -501,6 +501,7 @@
       <div class="nav-section-label">PEOPLE</div>
       <a class="nav-item" data-page="out-of-office" href="#out-of-office" onclick="navigate('out-of-office');return false"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></span> Out of Office</a>
       <a class="nav-item" data-page="contacts" href="#contacts" onclick="navigate('contacts');return false"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span> Contacts</a>
+      <a class="nav-item" data-page="my-customers" href="#my-customers" onclick="navigate('my-customers');return false"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/><path d="M16 11l2 2 4-4"/></svg></span> My Customers</a>
       <a class="nav-item" data-page="vendors" href="#vendors" onclick="navigate('vendors');return false"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></span> Vendors</a>
       <div class="nav-section-label">DATA</div>
       <a class="nav-item" data-page="health" href="#health" onclick="navigate('health');return false"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span> Data Health</a>
@@ -573,6 +574,7 @@ const PAGE_ICONS = {
   projects: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
   reports: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
   contacts: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  'my-customers': '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/><path d="M16 11l2 2 4-4"/>',
   vendors: '<rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>',
   health: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
   history: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 16 14"/>',
@@ -823,7 +825,7 @@ const NAV_PAGE_TITLES = {
   'awarded-bids': 'Awarded Bids', 'not-awarded-bids': 'Not Awarded Bids', 'gc-award-review': 'Review GC Outcomes',
   'active-cos': 'Active Change Orders', 'submitted-cos': 'Change Orders to Follow Up On',
   'approved-cos': 'Approved Change Orders', 'not-approved-cos': 'Not Approved Change Orders',
-  search: 'Search', contacts: 'Contacts', vendors: 'Vendors', reports: 'Reports', digest: 'Weekly Digest',
+  search: 'Search', contacts: 'Contacts', 'my-customers': 'My Customers', vendors: 'Vendors', reports: 'Reports', digest: 'Weekly Digest',
   calendar: 'Calendar', settings: 'Settings', permits: 'Permits', 'out-of-office': 'Out of Office', 'action-items': 'Action Items', turnover: 'Estimating Turnover',
 };
 // Parses the current URL hash and renders whatever it points to — used on
@@ -905,6 +907,7 @@ function navigate(page) {
   if (page === 'search') { VIEW = { name: 'search' }; return renderSearchResults(); }
   if (page === 'contacts') { VIEW = { name: 'contacts' }; return renderContacts(); }
   if (page === 'vendors') { VIEW = { name: 'vendors' }; return renderVendors(); }
+  if (page === 'my-customers') { VIEW = { name: 'my-customers' }; return renderMyCustomers(); }
   if (page === 'reports') { VIEW = { name: 'reports' }; return renderReports(); }
   if (page === 'digest') { VIEW = { name: 'digest' }; return renderDigest(); }
   if (page === 'calendar') { VIEW = { name: 'calendar' }; return renderCalendar(); }
@@ -921,6 +924,7 @@ async function rerenderView() {
     case 'search':    return renderSearchResults();
     case 'contacts':  return renderContacts();
     case 'vendors':   return renderVendors();
+    case 'my-customers': return renderMyCustomers();
     case 'reports':   return renderReports();
     case 'digest':    return renderDigest();
     case 'calendar':  return renderCalendar();
@@ -6909,6 +6913,65 @@ async function deleteEmptyProject(id) {
 // company links and stats here are exact instead of string-matched.
 // ═══════════════════════════════════════════════════════════════════════════
 let CONTACTS_STATE = { rows: [], q: '', companyId: '', noCompany: false, sortKey: 'full_name', sortDir: 1 };
+// ── My Customers — the companies each salesperson is assigned to (Salesperson
+// Assignments sheet, Company.salesperson_ids; first = primary). Defaults to you.
+let MYCUST_STATE = { rows: null, rep: null, q: '', sort: 'name' };
+async function renderMyCustomers() {
+  setActiveNav('my-customers');
+  const main = document.getElementById('main');
+  if (!MYCUST_STATE.rows) main.innerHTML = '<div style="padding:30px;color:var(--text-muted)">Loading…</div>';
+  try { await ensureMeta(); MYCUST_STATE.rows = await api('GET', '/api/v2/customer-assignments'); }
+  catch (e) { main.innerHTML = `<div class="err-card" style="margin:20px">${esc(e.message)}</div>`; return; }
+  const reps = META.team.filter(t => t.role === 'sales');
+  if (MYCUST_STATE.rep === null) MYCUST_STATE.rep = MYCUST_STATE.rows.some(r => r.salesperson_ids.includes(CURRENT_USER?.id)) ? String(CURRENT_USER.id) : '';
+  main.innerHTML = `
+    <div class="page-header">
+      <div><div class="page-title">${pageIcon('my-customers')} My Customers</div><div class="page-subtitle" id="mc-count"></div></div>
+    </div>
+    <div class="card" style="padding:0">
+      <div class="v2-filterbar">
+        <select id="mc-rep" onchange="MYCUST_STATE.rep=this.value;renderMyCustomersBody()">
+          <option value="">All salespeople</option>
+          ${reps.map(t => `<option value="${t.id}" ${String(t.id) === MYCUST_STATE.rep ? 'selected' : ''}>${esc(t.name)}${t.id === CURRENT_USER?.id ? ' (me)' : ''}</option>`).join('')}
+        </select>
+        <input type="text" id="mc-q" placeholder="Search company, type, city…" value="${esc(MYCUST_STATE.q)}" oninput="MYCUST_STATE.q=this.value;renderMyCustomersBody()">
+        <select id="mc-sort" onchange="MYCUST_STATE.sort=this.value;renderMyCustomersBody()">
+          ${[['name', 'Company name'], ['open', 'Most open bids'], ['last', 'Most recent bid'], ['won', 'Most won']].map(([v, l]) => `<option value="${v}" ${MYCUST_STATE.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select>
+      </div>
+      <div id="mc-body"></div>
+    </div>`;
+  renderMyCustomersBody();
+}
+function renderMyCustomersBody() {
+  const S = MYCUST_STATE, repId = S.rep ? Number(S.rep) : null, q = S.q.trim().toLowerCase();
+  const name = id => META.team.find(t => t.id === id)?.name || '?';
+  let rows = S.rows.filter(r => !repId || r.salesperson_ids.includes(repId));
+  if (q) rows = rows.filter(r => [r.name, r.type, r.city, r.state, ...r.salesperson_ids.map(name)].some(f => f && String(f).toLowerCase().includes(q)));
+  const sorters = { name: (a, b) => a.name.localeCompare(b.name), open: (a, b) => b.open - a.open || a.name.localeCompare(b.name),
+    last: (a, b) => (b.last_date || '').localeCompare(a.last_date || ''), won: (a, b) => b.won - a.won || a.name.localeCompare(b.name) };
+  rows = [...rows].sort(sorters[S.sort] || sorters.name);
+  document.getElementById('mc-count').textContent = `${rows.length} customer${rows.length === 1 ? '' : 's'}${repId ? ' assigned to ' + name(repId) : ' with a sales rep'}`;
+  const th = l => `<th style="text-align:left;padding:8px 14px;color:var(--text-muted);font-weight:600;font-size:11px">${l}</th>`;
+  document.getElementById('mc-body').innerHTML = rows.length ? `
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead><tr style="border-bottom:1px solid var(--border)">${th('Company')}${th('Type')}${th(repId ? 'Role' : 'Sales rep')}${th(repId ? 'Shared with' : '')}${th('Open bids')}${th('Won')}${th('Total bids')}${th('Last bid')}</tr></thead>
+      <tbody>${rows.map(r => {
+        const primary = r.salesperson_ids[0] === repId;
+        const others = r.salesperson_ids.filter(id => id !== repId).map(name).join(', ');
+        return `<tr style="border-bottom:1px solid var(--border);cursor:pointer" onclick="openCompanyProfile(${r.id})">
+          <td style="padding:9px 14px;font-weight:600">${esc(r.name)}${r.city ? ` <span style="color:var(--text-muted);font-weight:400;font-size:12px">· ${esc(r.city)}${r.state ? ', ' + esc(r.state) : ''}</span>` : ''}</td>
+          <td style="padding:9px 14px">${r.type ? companyTypeBadge(r.type) : ''}</td>
+          <td style="padding:9px 14px">${repId ? (primary ? '<strong>Primary</strong>' : 'Secondary') : r.salesperson_ids.map((id, i) => esc(name(id)) + (i === 0 && r.salesperson_ids.length > 1 ? ' <span style="color:var(--text-muted);font-size:11px">(primary)</span>' : '')).join(', ')}</td>
+          <td style="padding:9px 14px;color:var(--text-muted)">${repId ? esc(others) : ''}</td>
+          <td style="padding:9px 14px;font-variant-numeric:tabular-nums;${r.open ? 'font-weight:700' : 'color:var(--text-muted)'}">${r.open}</td>
+          <td style="padding:9px 14px;font-variant-numeric:tabular-nums">${r.won}</td>
+          <td style="padding:9px 14px;font-variant-numeric:tabular-nums">${r.total}</td>
+          <td style="padding:9px 14px;white-space:nowrap">${r.last_date ? fmtD(r.last_date) : '<span style="color:var(--text-muted)">—</span>'}</td>
+        </tr>`; }).join('')}</tbody></table></div>`
+    : `<div style="padding:30px;text-align:center;color:var(--text-muted)">${repId ? 'No customers assigned to ' + esc(name(repId)) + ' yet.' : 'No matches.'}</div>`;
+}
+
 let VENDORS_STATE = { rows: [], q: '', category: '', selected: new Set() };
 
 // ── Vendor directory — Contacts tagged with vendor_categories/brands. Same

@@ -684,3 +684,8 @@ An estimator asks the in-house FA quoter (TeamMember flagged `fa_quoter`, set in
 - `Company.salesperson_ids[0]` is the company's **primary** salesperson (edited via Contacts or the company profile: a Primary select plus optional others).
 - Every Salesperson dropdown (Start Bid, Edit Bid, Edit Opportunity, Approve to Bid, Submit, Add Submission, Edit Submission) lists the bid's customers' reps first, marked ★ "customer's rep", then all other salespeople. When the bid has no salesperson, Start Bid / Approve to Bid / Submit pre-select the first customer's primary rep. On a new bid, picking customers re-points the dropdown live (a manual pick is kept). Frontend only — no API change.
 - The company profile shows "Sales rep" (primary marked) with an Edit link.
+
+## My Customers page (2026-12-15)
+
+- `GET /api/v2/customer-assignments` — every Company with `salesperson_ids`, plus bid activity from its BidCustomer rows (non-superseded bids): `total`, `open` (lead/opportunity/active_bid/submitted), `won` (awarded with this company as `awarded_company_id`), `last_date` (latest date_invited, else due date, else created).
+- Page `#my-customers` (nav: My Customers): pick a salesperson (defaults to you if you have assignments) to see your customers with Primary/Secondary role, who you share them with, and open/won/total bids. Click a row for the company profile.
