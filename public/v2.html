@@ -7936,7 +7936,19 @@ function actNewCompany() {
     return c;
   }, 'Create Company', 'green');
 }
-function actNewContact(prefillCompanyId) {
+// The company list in META is loaded once per page; a company created since
+// (e.g. inline from a bid) would be missing and the combo would show blank /
+// "doesn't exist". Re-pull META before opening any contact form.
+async function refreshMetaForForm() {
+  try { META = await api('GET', '/api/v2/meta'); CURRENT_USER = META.current_user; } catch (e) { /* keep stale META rather than block the form */ }
+}
+function companyOptsWith(company) {
+  const opts = META.companies.map(co => ({ value: co.id, label: co.name }));
+  if (company && company.id != null && !opts.some(o => o.value === company.id)) opts.unshift({ value: company.id, label: company.name });
+  return opts;
+}
+async function actNewContact(prefillCompanyId) {
+  await refreshMetaForForm();
   showForm('+ New Contact', [
     { id: 'first_name', label: 'First Name', type: 'text' },
     { id: 'last_name', label: 'Last Name', type: 'text' },
@@ -7956,13 +7968,14 @@ function actNewContact(prefillCompanyId) {
 }
 
 let CONTACT_DETAIL_CACHE = {};
-function actEditContact(id) {
+async function actEditContact(id) {
   const c = CONTACT_DETAIL_CACHE[id]; if (!c) return;
+  await refreshMetaForForm();
   showForm('✏️ Edit Contact', [
     { id: 'first_name', label: 'First Name', type: 'text', value: c.first_name },
     { id: 'last_name', label: 'Last Name', type: 'text', value: c.last_name },
     { id: 'company_id', label: 'Company', type: 'project', noun: 'company', multi: false, required: true, newKey: 'new_company',
-      options: META.companies.map(co => ({ value: co.id, label: co.name })), value: c.company_id, placeholder: 'Type company name…' },
+      options: companyOptsWith(c.company), value: c.company_id, placeholder: 'Type company name…' },
     { id: 'phone', label: 'Phone', type: 'phone', value: c.phone },
     { id: 'email', label: 'Email', type: 'text', value: c.email },
     { id: 'title', label: 'Position', type: 'text', value: c.title, placeholder: 'e.g. Project Manager, Purchasing…' },

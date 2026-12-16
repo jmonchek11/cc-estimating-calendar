@@ -702,3 +702,6 @@ An estimator asks the in-house FA quoter (TeamMember flagged `fa_quoter`, set in
 ## Follow-ups after a revision or reactivation (2026-12-16)
 
 - Reactivating a bid sets its submissions to `is_current: 0`, as before. Their Followup rows were never deleted, but the bid screen only listed follow-ups when a customer had a current submission, so they disappeared until a new price was entered. Each customer row now always lists follow-ups from current and past submissions, newest first, tagged "logged when the price was $X". Display-only fix; no data change.
+
+## Contact forms reload the company list (2026-12-16)
+The New Contact and Edit Contact forms now re-pull `/api/v2/meta` before opening, so a company created since the page loaded (e.g. inline while adding a bid customer/contact) shows up in the Company picker. The Edit form also always includes the contact's current company as an option, so the field is never blank for an existing contact. Front-end only; no schema change.
