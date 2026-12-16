@@ -698,3 +698,7 @@ An estimator asks the in-house FA quoter (TeamMember flagged `fa_quoter`, set in
 - **Vendor categories:** added `Storage` (seaboxes, trailers).
 - **CO attachments:** `ChangeOrder.attachment_ids: [Number]` → Attachment. `POST /api/v2/change-orders/:id/attachments {filename, content_type, base64}` (10 MB each, max 25, allowed: pdf, images, Word, Excel, csv, txt, msg/eml, dwg/dxf, zip); `DELETE /api/v2/change-orders/:id/attachments/:aid` (uploader or admin). CO rows carry `attachments: [{id, filename, content_type, size, created_by, created_at}]`. `GET /api/v2/attachments/:id` serves only PDFs and png/jpg/gif/webp inline; everything else downloads as octet-stream with nosniff. The three CO create forms have an optional file picker; files upload right after the CO is created.
 - **Combo dropdowns:** "➕ Create new …" is the first option, above the matches.
+
+## Follow-ups after a revision or reactivation (2026-12-16)
+
+- Reactivating a bid sets its submissions to `is_current: 0`, as before. Their Followup rows were never deleted, but the bid screen only listed follow-ups when a customer had a current submission, so they disappeared until a new price was entered. Each customer row now always lists follow-ups from current and past submissions, newest first, tagged "logged when the price was $X". Display-only fix; no data change.

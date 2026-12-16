@@ -2937,12 +2937,6 @@ function customerRowHtml(b, cust, dead) {
         </div>`;
       }
     }
-    // A revised price replaces the live submission, but the follow-ups logged against the earlier
-    // price are still this customer's history — show them all, newest first, tagged with the price
-    // they were logged against.
-    const allFus = [...(current.followups || []), ...historical.flatMap(s => (s.followups || []).map(f => ({ ...f, _at: s.amount })))]
-      .sort((a, c) => (c.followup_date || '').localeCompare(a.followup_date || ''));
-    if (allFus.length) followupsHtml = `<div style="margin-top:6px">${allFus.map(f => fuRow(f) + (f._at != null && f._at !== current.amount ? `<div style="font-size:10.5px;color:#94a3b8;margin:-3px 0 5px 2px">↑ logged when the price was ${fmt$(f._at)}</div>` : '')).join('')}</div>`;
     if (current.notes) subMetaExtra += ` · ${esc(current.notes)}`;
     if (current.not_awarded_notes) subMetaExtra += ` · <span style="color:#991b1b">${esc(current.not_awarded_notes)}</span>`;
     if (current.outcome === 'not_awarded') {
@@ -2953,6 +2947,14 @@ function customerRowHtml(b, cust, dead) {
   } else if (b.stage === 'active_bid') {
     right = `<div class="bc-co-fu" style="color:#92400e;font-weight:700">awaiting submission</div>`;
   }
+  // A revision or reactivation retires the old submission(s), but the follow-ups
+  // logged against them are still this customer's history — always show them,
+  // newest first, tagged with the price they were logged against. (Before
+  // 12/16 this only ran when a current submission existed, so reactivating a
+  // bid made every follow-up vanish until the new price was entered — Connor.)
+  const allFus = [...(current?.followups || []), ...historical.flatMap(s => (s.followups || []).map(f => ({ ...f, _at: s.amount })))]
+    .sort((a, c) => (c.followup_date || '').localeCompare(a.followup_date || ''));
+  if (allFus.length) followupsHtml = `<div style="margin-top:6px">${allFus.map(f => fuRow(f) + (f._at != null && f._at !== current?.amount ? `<div style="font-size:10.5px;color:#94a3b8;margin:-3px 0 5px 2px">↑ logged when the price was ${fmt$(f._at)}</div>` : '')).join('')}</div>`;
 
   const historicalHtml = historical.length ? `<div style="margin-top:4px">${historical.map(s => `
     <div style="font-size:11px;color:#6b7280">Previously ${fmt$(s.amount)} · ${SUB_TYPE[s.submission_type] || esc(s.submission_type)} · ${fmtD(s.date_submitted)} (superseded)</div>`).join('')}</div>` : '';
