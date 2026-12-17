@@ -54,6 +54,7 @@ const NOTIFICATION_CATEGORIES = {
   walkthrough: 'Jobsite walk-throughs',
   digest: 'Weekly digest',
   ideas: 'Idea/issue status updates',
+  co_decided: 'Change order approved / not approved',
 };
 
 // Missing member, missing prefs object, or missing key all mean "send it" —
@@ -237,7 +238,7 @@ function fmtTime(t) {
 }
 
 function stageName(s) {
-  return { opportunity: 'Opportunity', active_bid: 'Active Bid', active_co: 'Change Order', follow_up: 'Follow-up', awarded: 'Awarded', not_awarded: 'Not Awarded', closed: 'Closed' }[s] || s;
+  return { opportunity: 'Opportunity', active_bid: 'Active Bid', active_co: 'Change Order', submitted_co: 'CO Submitted', approved: 'Approved', not_approved: 'Not Approved', voided: 'Voided', follow_up: 'Follow-up', awarded: 'Awarded', not_awarded: 'Not Awarded', closed: 'Closed' }[s] || s;
 }
 
 function bidTable(bid) {
@@ -516,6 +517,23 @@ function emailCoQueued(co, actorName) {
     html: base(`
       ${iconHeading(`${APP_URL}/icon-active-bids.png`, 'CO Approved — Queue')}
       <p><strong>${actorName}</strong> just approved this change order to move forward — it's in the Queue and ready for setup.</p>
+      ${bidTable(co)}
+      ${buttonRow({ href: APP_URL, label: 'Open App' })}
+    `),
+  };
+}
+
+// Estimator + PM hear when a submitted CO comes back approved or not approved.
+function emailCoDecided(co, recipientName, actorName, outcome, notes) {
+  const ok = outcome === 'approved';
+  const label = co.project_name || 'Unnamed';
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  return {
+    subject: `${ok ? '✅ Change Order Approved' : '❌ Change Order Not Approved'} — ${label}`,
+    html: base(`
+      ${iconHeading(`${APP_URL}/icon-${ok ? 'awarded' : 'active-bids'}.png`, ok ? 'Change Order Approved' : 'Change Order Not Approved')}
+      <p>Hi <strong>${recipientName}</strong>, <strong>${actorName}</strong> marked this change order <strong>${ok ? 'approved' : 'not approved'}</strong>.</p>
+      ${!ok && notes ? `<p><strong>Notes:</strong> ${esc(notes)}</p>` : ''}
       ${bidTable(co)}
       ${buttonRow({ href: APP_URL, label: 'Open App' })}
     `),
@@ -839,4 +857,4 @@ function emailIdeaStatusChanged(idea, newStatus) {
   };
 }
 
-module.exports = { sendMail, emailRevisionRequest, emailFaQuote, emailOpportunityClosed, emailNewOpportunity, emailCoQueued, emailActionItem, emailAssigned, emailFollowup, emailBidSubmitted, emailPermitUpdate, emailPermitRequired, emailPermitNudge, emailAwarded, emailRoleAwardNotice, emailApprovedToBid, emailForwardBidInvite, emailDueDateChanged, emailReminder, emailWalkthroughSet, emailWalkthroughAssigned, emailWalkthroughReminder, emailDigest, emailIdeaSubmitted, emailIdeaNeedsApproval, emailIdeaStatusChanged, wantsNotification, NOTIFICATION_CATEGORIES };
+module.exports = { sendMail, emailRevisionRequest, emailFaQuote, emailOpportunityClosed, emailNewOpportunity, emailCoQueued, emailCoDecided, emailActionItem, emailAssigned, emailFollowup, emailBidSubmitted, emailPermitUpdate, emailPermitRequired, emailPermitNudge, emailAwarded, emailRoleAwardNotice, emailApprovedToBid, emailForwardBidInvite, emailDueDateChanged, emailReminder, emailWalkthroughSet, emailWalkthroughAssigned, emailWalkthroughReminder, emailDigest, emailIdeaSubmitted, emailIdeaNeedsApproval, emailIdeaStatusChanged, wantsNotification, NOTIFICATION_CATEGORIES };

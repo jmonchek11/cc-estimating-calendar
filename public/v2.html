@@ -1105,6 +1105,7 @@ const NOTIFICATION_CATEGORIES = {
   walkthrough: 'Jobsite walk-throughs',
   digest: 'Weekly digest',
   ideas: 'Idea/issue status updates',
+  co_decided: 'Change order approved / not approved',
 };
 function notificationPrefRows() {
   const prefs = CURRENT_USER?.notification_prefs || {};
@@ -8217,6 +8218,7 @@ async function openCompanyProfile(companyId) {
 function actEditCompany(companyId) {
   const co = META.companies.find(c => c.id === companyId);
   showForm('✏️ Edit Company', [
+    { id: 'name', label: 'Company Name', type: 'text', value: co?.name, required: true },
     { id: 'type', label: 'Type', type: 'select', emptyLabel: 'Unspecified', value: co?.type, options: COMPANY_TYPE_OPTIONS },
     { id: 'street', label: 'Street Address', type: 'text', value: co?.street, placeholder: '123 Main Street, Suite 400' },
     { id: 'city', label: 'City', type: 'text', value: co?.city },

@@ -705,3 +705,7 @@ An estimator asks the in-house FA quoter (TeamMember flagged `fa_quoter`, set in
 
 ## Contact forms reload the company list (2026-12-16)
 The New Contact and Edit Contact forms now re-pull `/api/v2/meta` before opening, so a company created since the page loaded (e.g. inline while adding a bid customer/contact) shows up in the Company picker. The Edit form also always includes the contact's current company as an option, so the field is never blank for an existing contact. Front-end only; no schema change.
+
+## CO approved / not-approved emails + company rename (2026-12-17)
+- Marking a submitted CO **Approved** or **Not Approved** emails the CO's estimator (`ChangeOrder.estimator_id`) and the job's PM (`Job.pm_id`), skipping whoever clicked it. Not-approved emails include `not_approved_notes`. New notification-pref key `co_decided` (defaults on; toggle in My Settings). Sent from `notify.notifyCoDecided()` after the stage write, fire-and-forget.
+- The admin **Edit Company** form now includes **Company Name**. `adminUpdate('company')` trims it, rejects blank, and rejects a name that matches another company (normalized) — those should be merged on Data Health instead. Renames are still recorded as a `company_alias` override so a re-import doesn't bring the old name back.

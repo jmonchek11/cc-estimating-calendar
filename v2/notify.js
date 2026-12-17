@@ -318,6 +318,27 @@ async function notifyCoQueued(coId, actorName) {
     await mailer.sendMail({ to, subject, html });
   } catch (e) { console.error('[v2 notify] co-queued email failed:', e.message); }
 }
+// A submitted CO was approved / not approved — tell its estimator and the
+// job's PM (never the person who clicked it).
+async function notifyCoDecided(coId, outcome, actorId) {
+  try {
+    const M = getModels();
+    const co = await M.ChangeOrder.findById(Number(coId)).lean();
+    if (!co) return;
+    const job = co.job_id ? await M.Job.findById(co.job_id).lean() : null;
+    const ids = [...new Set([co.estimator_id, job?.pm_id].filter(Boolean).map(Number))].filter(id => id !== Number(actorId));
+    if (!ids.length) return;
+    const shape = await coEmailShape(coId);
+    if (!shape) return;
+    const actor = actorId ? await maindb.getMember(actorId) : null;
+    for (const id of ids) {
+      const r = await emailForV2Member(id);
+      if (!r?.email || !mailer.wantsNotification(r, 'co_decided')) continue;
+      const { subject, html } = mailer.emailCoDecided(shape, r.name, actor?.name || 'A team member', outcome, co.not_approved_notes);
+      await mailer.sendMail({ to: r.email, subject, html });
+    }
+  } catch (e) { console.error('[v2 notify] co-decided email failed:', e.message); }
+}
 async function actionItemParts(itemId) {
   const M = getModels();
   const item = await M.ActionItem.findById(Number(itemId)).lean();
@@ -591,4 +612,4 @@ async function notifyDueDateChanged(kind, id, oldDate, newDate, actorId) {
   } catch (e) { console.error('[v2 notify] due-date-changed email failed:', e.message); }
 }
 
-module.exports = { bidEmailShape, coEmailShape, emailShapeForReminder, notifyBidSubmitted, notifyPermitUpdate, notifyPermitRequired, notifyStalePermits, notifyAwarded, notifyRoleAward, notifyApprovedToBid, notifyOwnerToForwardInvite, notifyAssigned, notifyWalkthroughSet, notifyWalkthroughAssignees, notifyFollowup, notifyDueDateChanged, notifyOpportunityClosed, notifyNewOpportunity, notifyCoQueued, notifyFaQuoteRequested, notifyFaQuoteEntered, notifyActionItemAssigned, notifyActionItemDone, notifyActionItemComment, notifyRevisionRequest, bidRecipients, walkthroughContactInfo, emailForV2Member };
+module.exports = { bidEmailShape, coEmailShape, emailShapeForReminder, notifyBidSubmitted, notifyPermitUpdate, notifyPermitRequired, notifyStalePermits, notifyAwarded, notifyRoleAward, notifyApprovedToBid, notifyOwnerToForwardInvite, notifyAssigned, notifyWalkthroughSet, notifyWalkthroughAssignees, notifyFollowup, notifyDueDateChanged, notifyOpportunityClosed, notifyNewOpportunity, notifyCoQueued, notifyCoDecided, notifyFaQuoteRequested, notifyFaQuoteEntered, notifyActionItemAssigned, notifyActionItemDone, notifyActionItemComment, notifyRevisionRequest, bidRecipients, walkthroughContactInfo, emailForV2Member };

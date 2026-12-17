@@ -755,7 +755,7 @@ async function updateTeamMemberV2(id, data) {
 // controls their own inbox. req.session.userId is passed straight through
 // as the id, never taken from the request body, so there's no way to edit
 // someone else's prefs through this endpoint.
-const NOTIFICATION_PREF_KEYS = ['assigned', 'followup', 'awarded', 'submitted', 'permit', 'reminder', 'walkthrough', 'digest', 'ideas'];
+const NOTIFICATION_PREF_KEYS = ['assigned', 'followup', 'awarded', 'submitted', 'permit', 'reminder', 'walkthrough', 'digest', 'ideas', 'co_decided'];
 async function updateMyNotificationPrefs(userId, prefs) {
   const M = getModels();
   const upd = {};
@@ -1832,6 +1832,13 @@ async function adminUpdate(entity, id, data) {
   // capture the pre-edit doc for project/company so renames can be recorded for replay
   const before = (entity === 'project' || entity === 'company') ? await Model.findById(Number(id)).lean() : null;
   if (entity === 'project' && 'name' in data) requireMaxLength('Project Title', String(data.name || '').trim(), 30);
+  if (entity === 'company' && 'name' in data) {
+    const clean = String(data.name || '').trim();
+    if (!clean) throw new Error('Company name is required');
+    data = { ...data, name: clean };
+    const clash = (await M.Company.find({ _id: { $ne: Number(id) } }).lean()).find(c => _norm(c.name) === _norm(clean));
+    if (clash) throw new Error(`"${clash.name}" already exists as a separate company — merge the two on Data Health instead of renaming`);
+  }
   if (entity === 'bid_submission' && ('award_amount' in data || 'award_date' in data)) {
     const cur = await M.BidSubmission.findById(Number(id)).lean();
     if (cur && cur.outcome !== 'awarded') throw new Error('Only an awarded submission has an award amount or date');

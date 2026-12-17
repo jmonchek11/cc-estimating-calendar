@@ -793,9 +793,17 @@ router.post('/api/v2/change-orders/:id/start', t(req => v2db.startCoRequest(req.
 // ── Change orders ─────────────────────────────────────────────────────────────
 router.post('/api/v2/change-orders/:id/submit',       t(req => v2db.submitCO(req.params.id, req.body, req.session.userId),
   async (req) => ({ action: 'co.submit', summary: `Submitted CO ${await v2db.coLabel(req.params.id)}`, entity_type: 'change_order', entity_id: Number(req.params.id) })));
-router.post('/api/v2/change-orders/:id/approve',      t(req => v2db.approveCO(req.params.id, req.body, req.session.userId),
+router.post('/api/v2/change-orders/:id/approve',      t(async req => {
+    const r = await v2db.approveCO(req.params.id, req.body, req.session.userId);
+    notify.notifyCoDecided(req.params.id, 'approved', req.session.userId);
+    return r;
+  },
   async (req) => ({ action: 'co.approve', summary: `Approved CO ${await v2db.coLabel(req.params.id)}`, entity_type: 'change_order', entity_id: Number(req.params.id) })));
-router.post('/api/v2/change-orders/:id/not-approved', t(req => v2db.notApproveCO(req.params.id, req.body, req.session.userId),
+router.post('/api/v2/change-orders/:id/not-approved', t(async req => {
+    const r = await v2db.notApproveCO(req.params.id, req.body, req.session.userId);
+    notify.notifyCoDecided(req.params.id, 'not_approved', req.session.userId);
+    return r;
+  },
   async (req) => ({ action: 'co.not_approved', summary: `Marked CO ${await v2db.coLabel(req.params.id)} not approved`, entity_type: 'change_order', entity_id: Number(req.params.id) })));
 router.post('/api/v2/change-orders/:id/void',         t(req => v2db.voidCO(req.params.id, req.body, req.session.userId),
   async (req) => ({ action: 'co.void', summary: `Voided CO ${await v2db.coLabel(req.params.id)} — ${req.body.void_reason || 'no reason given'}`, entity_type: 'change_order', entity_id: Number(req.params.id) })));
